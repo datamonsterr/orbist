@@ -25,7 +25,7 @@ use orbist_protocol::{AccountSignInState, AccountSignInView};
 const KEPT_OUTPUT: usize = 64 * 1024;
 const PATIENCE: Duration = Duration::from_mins(15);
 const SILENCE: Duration = Duration::from_secs(15);
-const SETTLE: Duration = Duration::from_millis(400);
+const WRAP: usize = 1000;
 const STEP: Duration = Duration::from_millis(100);
 pub(crate) const NO_BROWSER: &str = if cfg!(unix) { "true" } else { "false" };
 
@@ -92,7 +92,6 @@ struct Progress {
     declined: bool,
     tail: String,
     outcome: Option<Authentication>,
-    received: u64,
 }
 
 struct Session {
@@ -404,7 +403,9 @@ fn vendor_command(
         .map(|&argument| argument.to_owned())
         .collect();
     let mut command = launch.command(programs)?;
-    command.env("BROWSER", NO_BROWSER);
+    command
+        .env("BROWSER", NO_BROWSER)
+        .env("COLUMNS", WRAP.to_string());
     Ok(command)
 }
 
@@ -568,27 +569,6 @@ fn refresh_link(held: &mut Progress, text: &str, settled: bool) {
     }
 }
 
-fn settle_later(progress: Arc<Mutex<Progress>>, wake: Wake, seen: u64) {
-    orbist_trace::skip!("Waits for quiet output before offering a link whose end is unknown");
-    thread::spawn(move || {
-        thread::sleep(SETTLE);
-        let Ok(mut held) = progress.lock() else {
-            return;
-        };
-        if held.received != seen {
-            return;
-        }
-        let before = (held.url.clone(), held.declined);
-        let text = plain(&held.raw);
-        refresh_link(&mut held, &text, true);
-        let changed = before != (held.url.clone(), held.declined);
-        drop(held);
-        if changed {
-            wake();
-        }
-    });
-}
-
 fn relay(mut output: impl Read, progress: &Arc<Mutex<Progress>>, wake: &Wake) {
     orbist_trace::skip!("Streams vendor CLI output, which may carry one-time codes");
     let mut buffer = [0_u8; 4096];
@@ -599,7 +579,6 @@ fn relay(mut output: impl Read, progress: &Arc<Mutex<Progress>>, wake: &Wake) {
         };
         let ended = read == 0;
         held.raw.extend_from_slice(&buffer[..read]);
-        held.received += 1;
         if held.raw.len() > KEPT_OUTPUT {
             let excess = held.raw.len() - KEPT_OUTPUT;
             held.raw.drain(..excess);
@@ -630,11 +609,7 @@ fn relay(mut output: impl Read, progress: &Arc<Mutex<Progress>>, wake: &Wake) {
                 held.needs_code,
                 held.declined,
             );
-        let seen = held.received;
         drop(held);
-        if unsettled {
-            settle_later(Arc::clone(progress), Arc::clone(wake), seen);
-        }
         if changed {
             wake();
         }
@@ -766,31 +741,6 @@ fn refusal(url: &str) -> Option<&'static str> {
     issued.then_some("issued_secret")
 }
 
-enum Piece {
-    Link,
-    Word,
-    Other,
-}
-
-fn piece(more: &str, width: usize) -> Piece {
-    orbist_trace::skip!("Pure terminal text classification");
-    let size = more.chars().count();
-    let linked = size > 0
-        && size <= width
-        && more
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-._~%&=+/:?!$*,;".contains(c));
-    if !linked {
-        return Piece::Other;
-    }
-    let body = more.trim_end_matches(['.', ',', ':', ';', '!', '?']);
-    if size < width && body.chars().all(|c| c.is_ascii_alphabetic()) {
-        Piece::Word
-    } else {
-        Piece::Link
-    }
-}
-
 fn unwrapped(text: &str, settled: bool) -> String {
     orbist_trace::skip!("Pure terminal text cleanup");
     let lines: Vec<&str> = text.lines().collect();
@@ -798,33 +748,26 @@ fn unwrapped(text: &str, settled: bool) -> String {
     let mut next = 0;
     while next < lines.len() {
         let mut line = lines[next].trim_end().to_owned();
-        let width = line.chars().count();
         next += 1;
-        let wrapped = (8..=1000).contains(&width)
+        let mut full = line.chars().count() == WRAP
             && line
                 .split_whitespace()
                 .next_back()
                 .is_some_and(|last| last.contains("https://"));
-        let mut open = false;
-        let mut full = true;
-        while wrapped && let Some(more) = lines.get(next).map(|more| more.trim_end()) {
-            match piece(more, width) {
-                Piece::Other => break,
-                Piece::Word => {
-                    open = true;
-                    break;
-                }
-                Piece::Link => {
-                    line.push_str(more);
-                    next += 1;
-                    full = more.chars().count() == width;
-                    if !full {
-                        break;
-                    }
-                }
+        while full && let Some(more) = lines.get(next).map(|more| more.trim_end()) {
+            let linked = !more.is_empty()
+                && more
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-._~%&=+/:?!$*,;".contains(c));
+            if !linked {
+                full = false;
+                break;
             }
+            line.push_str(more);
+            next += 1;
+            full = more.chars().count() == WRAP;
         }
-        if open || (wrapped && full && !settled && next >= lines.len() && text.ends_with('\n')) {
+        if full && !settled && text.ends_with('\n') {
             line.push('"');
         }
         out.push_str(&line);

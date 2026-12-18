@@ -610,117 +610,6 @@ fn a_link_still_being_printed_is_not_offered_until_it_ends() {
 }
 
 #[test]
-fn wrapped_links_are_joined_without_absorbing_following_text() {
-    let link = OPAQUE;
-    let width = 80;
-    let wrapped = link
-        .as_bytes()
-        .chunks(width)
-        .map(|chunk| std::str::from_utf8(chunk).unwrap())
-        .collect::<Vec<_>>()
-        .join("\r\n");
-    assert_eq!(
-        offered(&format!("{wrapped}\r\nPaste code here if prompted > ")).as_deref(),
-        Some(link)
-    );
-    assert_eq!(
-        offered(&format!("{wrapped}\r\nWaiting\r\n")).as_deref(),
-        Some(link)
-    );
-    assert_eq!(
-        offered(
-            "https://claude.ai/oauth/authorize?abcdefghijklmnopqrstuvwxyz0123456789\nPaste code here if prompted > "
-        )
-        .as_deref(),
-        Some("https://claude.ai/oauth/authorize?abcdefghijklmnopqrstuvwxyz0123456789")
-    );
-}
-
-fn two_rows(last: &str) -> (String, String) {
-    let fill = "q1w2e3r4t5y6u7i8".repeat(10);
-    let link = format!("https://claude.ai/oauth/authorize?{}{last}", &fill[..126]);
-    let rows = format!("{}\r\n{}", &link[..80], &link[80..160]);
-    (link, rows)
-}
-
-#[test]
-fn a_short_final_row_is_joined_only_when_it_cannot_be_a_word() {
-    for last in [
-        "1",
-        "12",
-        "123",
-        "1234567890",
-        "=",
-        "-",
-        "_",
-        "a=",
-        "ab-c",
-        "x_y",
-        "abc1",
-    ] {
-        let (link, rows) = two_rows(last);
-        for after in [
-            "\r\n",
-            "\r\n\r\nPaste code here if prompted > ",
-            "\r\nWaiting\r\n",
-        ] {
-            let output = format!("{rows}\r\n{last}{after}");
-            assert_eq!(
-                offered(&output).as_deref(),
-                Some(link.as_str()),
-                "{last:?} {after:?}"
-            );
-        }
-    }
-    for last in ["a", "ab", "abc", "abcdefghij", "Done.", "Waiting"] {
-        let (_, rows) = two_rows(last);
-        for after in [
-            "\r\n",
-            "\r\n\r\nPaste code here if prompted > ",
-            "\r\nWaiting\r\n",
-        ] {
-            let output = format!("{rows}\r\n{last}{after}");
-            let (url, declined, _) = relayed(&[output.as_bytes()]);
-            assert_eq!((url, declined), (None, false), "{last:?} {after:?}");
-        }
-    }
-}
-
-#[test]
-fn a_full_width_final_row_waits_for_what_follows() {
-    let (link, rows) = two_rows(&"7".repeat(80));
-    let mut held = super::Progress::default();
-    super::refresh_link(&mut held, &format!("{rows}\r\n{}\r\n", &link[160..]), false);
-    assert_eq!(held.url, None);
-    for after in [
-        "\r\n\r\nPaste code here if prompted > ",
-        "\r\nPaste code here > ",
-    ] {
-        assert_eq!(
-            offered(&format!("{rows}\r\n{}{after}", &link[160..])).as_deref(),
-            Some(link.as_str())
-        );
-    }
-    let (url, ..) = relayed(&[
-        format!("{rows}\r\n").as_bytes(),
-        format!("{}\r\n\r\n", &link[160..]).as_bytes(),
-    ]);
-    assert_eq!(url.as_deref(), Some(link.as_str()));
-}
-
-#[test]
-fn a_cut_wrapped_link_is_never_offered_truncated() {
-    let (link, rows) = two_rows("abc");
-    let mut held = super::Progress::default();
-    super::refresh_link(&mut held, &format!("{rows}\r\n"), false);
-    assert_eq!(held.url, None);
-    let (url, ..) = relayed(&[format!("{rows}\r\nabc\r\n").as_bytes()]);
-    assert_ne!(url.as_deref(), Some(&link[..link.len() - 3]));
-    let osc = format!("\x1b]8;;{link}\x07{rows}\r\nabc\x1b]8;;\x07\r\n");
-    assert_eq!(offered(&osc).as_deref(), Some(link.as_str()));
-}
-
-#[test]
 fn osc_and_ansi_styled_links_are_offered() {
     let styled = format!("\x1b[1;34m\x1b]8;;{OPAQUE}\x07{OPAQUE}\x1b]8;;\x07\x1b[0m\r\n");
     assert_eq!(offered(&styled).as_deref(), Some(OPAQUE));
@@ -851,28 +740,133 @@ fn every_key_the_old_allowlist_permitted_is_still_offered() {
     );
 }
 
-fn link_of(length: usize) -> String {
+const WRAP: usize = super::WRAP;
+
+fn link_of(length: usize, last: &str) -> String {
     let prefix = "https://claude.ai/oauth/authorize?";
     let fill = "q1w2e3r4t5y6u7i8o9p0".repeat(length / 20 + 1);
-    format!("{prefix}{}7", &fill[..length - prefix.len() - 1])
+    format!(
+        "{prefix}{}{last}",
+        &fill[..length - prefix.len() - last.len()]
+    )
 }
 
-fn rows_of(link: &str, width: usize) -> String {
+fn rows_of(link: &str) -> String {
     let rows = link
         .as_bytes()
-        .chunks(width)
+        .chunks(WRAP)
         .map(|chunk| std::str::from_utf8(chunk).unwrap())
         .collect::<Vec<_>>();
     format!("{}\r\n", rows.join("\r\n"))
 }
 
 #[test]
+fn a_wrapped_link_is_joined_whatever_its_last_row_holds() {
+    for last in [
+        "a",
+        "ab",
+        "abc",
+        "abcdefghij",
+        "7",
+        "=",
+        "-",
+        "_",
+        "a=",
+        "Done",
+    ] {
+        for length in [WRAP + last.len(), WRAP * 2 + 5 + last.len()] {
+            let link = link_of(length, last);
+            let text = rows_of(&link);
+            for after in ["", "Waiting\r\n", "Paste code here if prompted > "] {
+                let output = format!("{text}{after}");
+                assert_eq!(
+                    offered(&output).as_deref(),
+                    Some(link.as_str()),
+                    "{last:?} {length} {after:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_last_row_that_exactly_fills_the_width_is_offered_at_the_end() {
+    let link = link_of(WRAP * 2, "7");
+    let text = rows_of(&link);
+    for after in ["", "Paste code here if prompted > ", "\r\n"] {
+        assert_eq!(
+            offered(&format!("{text}{after}")).as_deref(),
+            Some(link.as_str()),
+            "{after:?}"
+        );
+    }
+}
+
+#[test]
+fn a_short_line_after_a_complete_link_is_not_joined() {
+    let link = link_of(120, "7");
+    for after in ["100%", "12", "Waiting", "abc=", "7"] {
+        assert_eq!(
+            offered(&format!("{link}\r\n{after}\r\n")).as_deref(),
+            Some(link.as_str()),
+            "{after}"
+        );
+    }
+    let long = link_of(WRAP - 1, "7");
+    assert_eq!(
+        offered(&format!("{long}\r\n100%\r\n")).as_deref(),
+        Some(long.as_str())
+    );
+}
+
+#[test]
+fn a_full_width_row_waits_for_the_next_row_or_the_end() {
+    let link = link_of(WRAP * 2 + 9, "7");
+    let first = format!("{}\r\n", &link[..WRAP]);
+    let mut held = super::Progress::default();
+    super::refresh_link(&mut held, &first, false);
+    assert_eq!(held.url, None);
+    assert!(!held.declined);
+    super::refresh_link(
+        &mut held,
+        &format!("{first}{}\r\n", &link[WRAP..WRAP * 2]),
+        false,
+    );
+    assert_eq!(held.url, None);
+}
+
+#[test]
+fn a_paused_wrapped_link_is_not_offered_until_its_rows_arrive() {
+    let link = link_of(WRAP * 2 + 9, "7");
+    let text = rows_of(&link);
+    let (progress, wake) = (
+        std::sync::Arc::new(std::sync::Mutex::new(super::Progress::default())),
+        std::sync::Arc::new(|| {}) as super::Wake,
+    );
+    let (send, receive) = std::sync::mpsc::channel();
+    let reader = {
+        let (progress, wake) = (progress.clone(), wake.clone());
+        std::thread::spawn(move || super::relay(Held(receive), &progress, &wake))
+    };
+    send.send(text.as_bytes()[..WRAP + 2].to_vec()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    assert_eq!(progress.lock().unwrap().url, None);
+    send.send(text.as_bytes()[WRAP + 2..].to_vec()).unwrap();
+    drop(send);
+    reader.join().unwrap();
+    assert_eq!(progress.lock().unwrap().url.as_deref(), Some(link.as_str()));
+}
+
+#[test]
 fn a_link_arriving_in_pieces_is_never_offered_truncated() {
-    for (width, wrapped) in [(40, true), (80, true), (120, true), (200, true), (7, false)] {
-        for length in [width * 3 + 5, width * 3, 300] {
-            let link = link_of(length.max(60));
-            let text = rows_of(&link, width);
-            for split in 0..=text.len() {
+    for last in ["7", "abc", "a="] {
+        for length in [WRAP + 3, WRAP * 2, WRAP * 2 + 5] {
+            let link = link_of(length, last);
+            let text = rows_of(&link);
+            let step = if length > WRAP * 2 { 97 } else { 1 };
+            let mut splits = (0..=text.len()).step_by(step).collect::<Vec<_>>();
+            splits.extend([WRAP, WRAP + 1, WRAP + 2, WRAP * 2 + 2, text.len()]);
+            for split in splits.into_iter().filter(|split| *split <= text.len()) {
                 let progress =
                     std::sync::Arc::new(std::sync::Mutex::new(super::Progress::default()));
                 let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -897,15 +891,13 @@ fn a_link_arriving_in_pieces_is_never_offered_truncated() {
                 all.extend(url.clone());
                 assert!(
                     all.iter().all(|offered| *offered == link),
-                    "{width} {length} {split} {all:?}"
+                    "{last} {length} {split} {all:?}"
                 );
-                if wrapped {
-                    assert_eq!(
-                        url.as_deref(),
-                        Some(link.as_str()),
-                        "{width} {length} {split}"
-                    );
-                }
+                assert_eq!(
+                    url.as_deref(),
+                    Some(link.as_str()),
+                    "{last} {length} {split}"
+                );
             }
         }
     }
@@ -923,12 +915,8 @@ impl std::io::Read for Held {
 }
 
 #[test]
-fn a_lone_link_with_no_trailing_output_is_offered() {
-    let link = link_of(71);
-    assert_eq!(
-        offered(&format!("{link}\n")).as_deref(),
-        Some(link.as_str())
-    );
+fn a_lone_link_with_no_trailing_output_is_offered_at_once() {
+    let link = link_of(71, "7");
     let (progress, wake) = (
         std::sync::Arc::new(std::sync::Mutex::new(super::Progress::default())),
         std::sync::Arc::new(|| {}) as super::Wake,
@@ -941,7 +929,7 @@ fn a_lone_link_with_no_trailing_output_is_offered() {
     send.send(format!("{link}\n").into_bytes()).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while progress.lock().unwrap().url.is_none() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert_eq!(progress.lock().unwrap().url.as_deref(), Some(link.as_str()));
     drop(send);
@@ -950,7 +938,7 @@ fn a_lone_link_with_no_trailing_output_is_offered() {
 
 #[test]
 fn a_longer_link_replaces_an_offered_prefix_of_it() {
-    let link = link_of(160);
+    let link = link_of(160, "7");
     let mut held = super::Progress::default();
     let first = format!("{}\n", &link[..80]);
     super::refresh_link(&mut held, &first, true);

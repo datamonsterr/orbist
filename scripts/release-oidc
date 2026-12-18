@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Called before Cargo in each release build. Never echo client values.
+set -eu
+if [[ $PREVIEW == true ]]; then exit 0; fi
+missing=0
+for name in ORBIST_{GITHUB,GOOGLE}_CLIENT_{ID,SECRET}; do
+  if [[ ! ${!name-} =~ [^[:space:]] ]]; then
+    echo "::error::Missing $name for publication" >&2
+    missing=1
+  fi
+done
+exit "$missing"

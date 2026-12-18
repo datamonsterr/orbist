@@ -239,9 +239,19 @@ jobs:
         run: docker build --pull --no-cache -t orbist-debian:11 - < .github/actions/release-debian/Dockerfile
       - name: Build against glibc 2.31
         if: matrix.os == 'linux'
+        env:
+          PREVIEW: ${{ inputs.dry_run }}
+          ORBIST_GITHUB_CLIENT_ID: ${{ vars.ORBIST_GITHUB_CLIENT_ID }}
+          ORBIST_GITHUB_CLIENT_SECRET: ${{ secrets.ORBIST_GITHUB_CLIENT_SECRET }}
+          ORBIST_GOOGLE_CLIENT_ID: ${{ vars.ORBIST_GOOGLE_CLIENT_ID }}
+          ORBIST_GOOGLE_CLIENT_SECRET: ${{ secrets.ORBIST_GOOGLE_CLIENT_SECRET }}
         run: |
+          bash scripts/release-oidc
           mkdir -p target/release "$HOME/.cargo/registry" "$HOME/.cargo/git"
-          docker run --rm -e KIND -e BINARY -v "$(rustc --print sysroot):/rust:ro" \
+          docker run --rm -e KIND -e BINARY \
+            -e ORBIST_GITHUB_CLIENT_ID -e ORBIST_GITHUB_CLIENT_SECRET \
+            -e ORBIST_GOOGLE_CLIENT_ID -e ORBIST_GOOGLE_CLIENT_SECRET \
+            -v "$(rustc --print sysroot):/rust:ro" \
             -v "$HOME/.cargo/registry:/root/.cargo/registry" -v "$HOME/.cargo/git:/root/.cargo/git" \
             -v "$PWD:/src:ro" -w /src -v "$PWD/target/release:/out" orbist-debian:11 bash -ec '
               export PATH="/rust/bin:$PATH"
@@ -258,7 +268,12 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           PREVIEW: ${{ inputs.dry_run }}
+          ORBIST_GITHUB_CLIENT_ID: ${{ vars.ORBIST_GITHUB_CLIENT_ID }}
+          ORBIST_GITHUB_CLIENT_SECRET: ${{ secrets.ORBIST_GITHUB_CLIENT_SECRET }}
+          ORBIST_GOOGLE_CLIENT_ID: ${{ vars.ORBIST_GOOGLE_CLIENT_ID }}
+          ORBIST_GOOGLE_CLIENT_SECRET: ${{ secrets.ORBIST_GOOGLE_CLIENT_SECRET }}
         run: |
+          bash scripts/release-oidc
           if [[ $RUNNER_OS == macOS ]]; then
             export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
             xcodebuild -version

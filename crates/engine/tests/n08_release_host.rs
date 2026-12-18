@@ -270,3 +270,18 @@ fn fetch_channel_reports_specific_errors_and_accepts_signed_v0_1_1_manifest() {
         .unwrap();
     assert_eq!(fetched.as_bytes(), v011);
 }
+
+#[test]
+fn a_previous_slot_that_is_not_a_file_is_never_restored_over_the_program() {
+    orbist_trace::skip!("Checks backup validation in a disposable directory");
+    let release = publish(&script("0.2.0", 1), false, false);
+    let directory = scratch();
+    let slot = directory.path().join("orbist.previous");
+    fs::create_dir(&slot).unwrap();
+    let program = directory.path().join("orbist");
+    fs::write(&program, script("0.1.0", 0)).unwrap();
+    let mut host = ReleaseHost::new(&program, &release.key).unwrap();
+
+    assert!(!UpdateHost::restore(&mut host, "0.1.0"));
+    assert!(program.is_file() && slot.is_dir());
+}

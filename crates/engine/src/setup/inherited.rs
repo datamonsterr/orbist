@@ -1,4 +1,5 @@
 use super::{deployment, home};
+use orbist_protocol::control::{SettingKey, SettingValue};
 use std::{collections::BTreeMap, fs, path::Path};
 
 const APPROVED: &str = "approved-home";
@@ -150,7 +151,10 @@ pub fn inspect(
     };
     inputs.remove(ANCESTORS);
     let root = materialize(inputs)?;
-    let plan = home::load(root.path(), target)?;
+    let mut plan = home::load(root.path(), target)?;
+    if crate::desktop::installed_setting(data, SettingKey::Mcp)? == Some(SettingValue::Disabled) {
+        plan.mcp.clear();
+    }
     let files = home::render(&plan, harness)?;
     if target.account.contains('/') || deployment::validate(&target.account).is_err() {
         return Err("invalid account".into());

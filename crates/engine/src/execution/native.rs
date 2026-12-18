@@ -391,6 +391,63 @@ impl NativeLaunch {
         self
     }
 
+    fn disable_managed_servers(&mut self) -> Result<(), String> {
+        orbist_trace::skip!("Inspect private account settings without recording server names");
+        let Some(root) = &self.managed_root else {
+            return Ok(());
+        };
+        let file = root.join("config.toml");
+        if !file.try_exists().map_err(|e| e.to_string())? {
+            return Ok(());
+        }
+        let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+        let config: toml::Table =
+            toml::from_str(&text).map_err(|_| "Invalid Codex configuration")?;
+        let Some(servers) = config.get("mcp_servers").and_then(toml::Value::as_table) else {
+            return Ok(());
+        };
+        for name in servers.keys() {
+            if name == ACTIONS
+                || name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+            {
+                return Err("Cannot isolate configured Codex MCP server".into());
+            }
+            self.arguments
+                .extend(["-c".into(), format!("mcp_servers.{name}.enabled=false")]);
+        }
+        Ok(())
+    }
+
+    pub fn restrict_mcp(mut self, harness: Harness, disabled: bool) -> Result<Self, String> {
+        orbist_trace::skip!("Restrict external servers before attaching scoped Orbist actions");
+        if !disabled {
+            return Ok(self);
+        }
+        match harness {
+            Harness::Claude => self.arguments.push("--strict-mcp-config".into()),
+            Harness::Codex => {
+                self.arguments
+                    .extend(["-c".into(), "mcp_servers={}".into()]);
+                self.disable_managed_servers()?;
+            }
+            Harness::Antigravity => {
+                let root = self.managed_root.as_ref().ok_or("Missing managed home")?;
+                for file in ["mcp_config.json", ".gemini/antigravity/mcp_config.json"] {
+                    if root.join(file).try_exists().map_err(|e| e.to_string())? {
+                        return Err(
+                            "Remove configured Antigravity MCP servers before running".into()
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(self)
+    }
+
     pub fn with_system1_hooks(
         &mut self,
         harness: Harness,

@@ -604,3 +604,44 @@ fn managed_order_wires_codex_and_antigravity_proxy() {
         json!(["mcp-proxy", "--", "/opt/orbist", "mcp", "--agent", t3])
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn applied_device_policy_keeps_orbist_approval_tools() {
+    use orbist_protocol::control::{SettingKey, SettingValue};
+    orbist_trace::skip!("Inspect the production launch after two device edits");
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().join("bin");
+    fake_driver(&bin, "claude");
+    let programs = Programs::confined(&bin, tmp.path());
+    let data = tmp.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let setup = Setup {
+        data: &data,
+        programs: &programs,
+    };
+    let mut home = support::home(&data);
+    let node = home.identity().node_key.clone();
+    for (base, key, value) in [
+        (0, SettingKey::Permission, SettingValue::Ask),
+        (1, SettingKey::Mcp, SettingValue::Disabled),
+    ] {
+        let config = home.edit_device(&node, key, value, base).unwrap();
+        desktop::install_revision(&data, config.desired, &config.values).unwrap();
+        home.settle_local_settings(config.desired, None).unwrap();
+    }
+    let task = ask_global(&mut home, "restricted");
+    desktop::choose_login(&mut home, setup, "global", "Pinned:system-claude").unwrap();
+    let mut orders = desktop::prepare_runs(&mut home, setup).unwrap();
+    orders[0].serve_actions(&ToolServer {
+        program: "/opt/orbist".into(),
+        arguments: vec!["mcp".into(), "--agent".into(), task],
+    });
+    let args = &orders[0].launch().arguments;
+    assert!(!args.iter().any(|arg| arg == "bypassPermissions"));
+    assert!(args.iter().any(|arg| arg == "--strict-mcp-config"));
+    assert!(
+        args.iter()
+            .any(|arg| arg == "mcp__orbist__approval_request")
+    );
+}

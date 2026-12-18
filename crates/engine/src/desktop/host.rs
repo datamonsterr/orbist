@@ -9,6 +9,7 @@ use std::{
 
 use orbist_domain::{projects::NavigationTarget, recovery::RecoveryState, tasks::TaskId};
 use orbist_fleet::{Coordinator, Durable, ReplicaError};
+use orbist_protocol::control::{SettingKey, SettingValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -99,9 +100,25 @@ impl Setup<'_> {
         harness: Harness,
         installed: bool,
     ) -> Result<NativeLaunch, String> {
+        use execution::Vault;
         orbist_trace::skip!("Preparation is recorded with the launch; account paths are private");
+        let settings = home
+            .device_settings(&home.identity().node_key)
+            .map_err(|e| e.to_string())?
+            .installed;
+        let disabled = settings.get(&SettingKey::Mcp) == Some(&SettingValue::Disabled);
+        let ask_before_tools = settings.get(&SettingKey::Permission) == Some(&SettingValue::Ask)
+            || match task.target {
+                NavigationTarget::Project(id) => projects::all_projects(home)
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .any(|project| project.id == id && project.settings.ask_before_tools),
+                NavigationTarget::Global => false,
+            };
+        if harness == Harness::Pi && ask_before_tools {
+            return Err("Pi cannot ask before tools".into());
+        }
         if harness == Harness::Pi && installed {
-            use execution::Vault;
             let provider = super::secrets(home)
                 .map_err(|e| e.to_string())?
                 .into_iter()
@@ -128,13 +145,6 @@ impl Setup<'_> {
                 .map_err(|_| "Cannot prepare the Pi login")?;
             return Ok(execution::pi_launch(&provider, &root, Some(key)));
         }
-        let ask_before_tools = match task.target {
-            NavigationTarget::Project(id) => projects::all_projects(home)
-                .ok()
-                .and_then(|list| list.into_iter().find(|project| project.id == id))
-                .is_some_and(|project| project.settings.ask_before_tools),
-            NavigationTarget::Global => false,
-        };
         let launch = installed
             .then(|| self.native(run, harness))
             .flatten()
@@ -159,7 +169,7 @@ impl Setup<'_> {
             };
             crate::setup::inherited::prepare(self.data, &target, &target.profile)?;
         }
-        Ok(launch)
+        launch.restrict_mcp(harness, disabled)
     }
 
     fn installed(&self) -> Vec<Harness> {

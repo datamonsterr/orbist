@@ -10,11 +10,15 @@ use std::{
 };
 
 use orbist_domain::tasks::AttemptRef;
+use orbist_engine::desktop::installed_setting;
 use orbist_engine::execution::{
     Ask, Client, DriveError, Harness, NativeLaunch, Opening, Process, Programs, Scrubber, Turn,
     converse, native_launch,
 };
-use orbist_protocol::workload::Order;
+use orbist_protocol::{
+    control::{SettingKey, SettingValue},
+    workload::Order,
+};
 
 use super::config::ensure_private_dir;
 
@@ -74,6 +78,45 @@ pub(super) fn scrub_text(text: &str) -> String {
 const CONTINUE: &str =
     "Continue the task where you stopped. Do not repeat work that is already done.";
 
+pub(super) fn prepare_launch(
+    directory: &Path,
+    harness: Harness,
+    profile: &orbist_protocol::workload::Profile,
+) -> io::Result<(NativeLaunch, Vec<String>)> {
+    orbist_trace::skip!("Launch arguments and grant names are private to this worker");
+    let data = directory
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing worker settings directory"))?;
+    let ask = installed_setting(data, SettingKey::Permission).map_err(io::Error::other)?
+        == Some(SettingValue::Ask);
+    let disabled = installed_setting(data, SettingKey::Mcp).map_err(io::Error::other)?
+        == Some(SettingValue::Disabled);
+    let launch = if matches!(harness, Harness::Codex | Harness::Claude)
+        && profile.account == super::config::expected_account(&profile.driver)
+    {
+        NativeLaunch::system(harness)
+    } else {
+        let driver_root = directory.join("drivers").join(&profile.account);
+        ensure_private_dir(&driver_root)?;
+        native_launch(harness, &driver_root)
+    }
+    .ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "driver has no native launch configuration",
+        )
+    })?
+    .ask_before_tools(harness, ask)
+    .restrict_mcp(harness, disabled)
+    .map_err(io::Error::other)?;
+    let grants = if ask {
+        Vec::new()
+    } else {
+        profile.grants.clone()
+    };
+    Ok((launch, grants))
+}
+
 pub(super) fn spawn_native(
     directory: &Path,
     programs: &Programs,
@@ -86,21 +129,7 @@ pub(super) fn spawn_native(
     orbist_trace::skip!(
         "Spawns the native process with environment values that must stay out of the trace; start_process traces the launch"
     );
-    let mut launch = if matches!(harness, Harness::Codex | Harness::Claude)
-        && order.profile.account == super::config::expected_account(&order.profile.driver)
-    {
-        NativeLaunch::system(harness)
-    } else {
-        let driver_root = directory.join("drivers").join(&order.profile.account);
-        ensure_private_dir(&driver_root)?;
-        native_launch(harness, &driver_root)
-    }
-    .ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::Unsupported,
-            "driver has no native launch configuration",
-        )
-    })?;
+    let (mut launch, grants) = prepare_launch(directory, harness, &order.profile)?;
     let instructions = (!order.instructions.is_empty()).then(|| order.instructions.join("\n"));
     if let Some(text) = &instructions {
         launch = launch.instructed(harness, text);
@@ -121,7 +150,6 @@ pub(super) fn spawn_native(
         order.prompt.clone()
     };
     let resume = resume.map(str::to_owned);
-    let grants = order.profile.grants.clone();
     let work_dir = workspace.to_path_buf();
     let stop_for_thread = Arc::clone(&stop);
 

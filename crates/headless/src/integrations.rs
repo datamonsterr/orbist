@@ -7,6 +7,7 @@ use orbist_engine::{
 };
 use orbist_fleet::Coordinator;
 use orbist_policy::{Lifetime, Operation, Permission, Review};
+use orbist_protocol::control::{SettingKey, SettingValue};
 use orbist_store::Store;
 use serde_json::{Value, json};
 use std::{
@@ -148,6 +149,16 @@ impl ExternalService for Adapter<'_> {
     }
 }
 
+fn require_mcp(home: &Coordinator) -> Result<()> {
+    orbist_trace::skip!("Read the applied coordinator policy before contacting an integration");
+    let settings = home.device_settings(&home.identity().node_key)?;
+    ensure!(
+        settings.installed.get(&SettingKey::Mcp) != Some(&SettingValue::Disabled),
+        "MCP disabled on this computer"
+    );
+    Ok(())
+}
+
 pub(crate) fn configure(
     home: &mut Coordinator,
     data: &Path,
@@ -163,6 +174,7 @@ pub(crate) fn configure(
                 .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
         "Choose a short integration name without spaces"
     );
+    require_mcp(home)?;
     let mut service = Integration {
         name,
         external: true,
@@ -212,6 +224,7 @@ fn lookup(home: &Coordinator, name: &str) -> Result<desktop::Listed> {
 
 pub(crate) fn check(home: &mut Coordinator, data: &Path, name: &str) -> Result<()> {
     orbist_trace::skip!("The engine records health and time after the handshake");
+    require_mcp(home)?;
     let saved = lookup(home, name)?;
     let endpoint = &saved.integration;
     let found = (saved.enabled && pin(data, endpoint).is_file())
@@ -241,6 +254,7 @@ pub(crate) fn invoke(
     confirmed: bool,
 ) -> Result<Value> {
     orbist_trace::skip!("Only the committed effect ID and outcome are traced");
+    require_mcp(home)?;
     let saved = lookup(home, name)?;
     ensure!(
         saved.enabled
@@ -316,6 +330,9 @@ pub(crate) struct Probes(Option<JoinHandle<Vec<(desktop::Listed, bool)>>>);
 impl Probes {
     pub(crate) fn start(&mut self, home: &Coordinator, data: &Path) {
         orbist_trace::skip!("Schedule network and process checks off the coordinator loop");
+        if require_mcp(home).is_err() {
+            return;
+        }
         let Ok(rows) = desktop::integrations(home) else {
             return;
         };
@@ -368,12 +385,10 @@ mod tests {
     use orbist_protocol::{LocalReply, LocalRequest};
     use std::os::unix::fs::PermissionsExt;
 
-    #[test]
-    fn local_mcp_discovery_consent_and_withdrawal() {
-        let temp = tempfile::tempdir().unwrap();
-        let program = temp.path().join("server");
+    fn local_server(program: &Path) {
+        orbist_trace::skip!("Test integration responds to list and call requests");
         std::fs::write(
-            &program,
+            program,
             r#"#!/bin/sh
 read -r init
 echo '{"id":1,"result":{}}'
@@ -386,7 +401,50 @@ esac
 "#,
         )
         .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn installed_mcp_policy_blocks_calls_and_probes_until_restored() {
+        orbist_trace::skip!("Exercise settings edits through the local service");
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path();
+        let program = data.join("server");
+        local_server(&program);
+        let (mut home, mut service) = open(data);
+        let endpoint = program.display().to_string();
+        configure(&mut home, data, "docs".into(), endpoint.clone()).unwrap();
+        let edit = |value, base_revision| LocalRequest::SetDeviceSetting {
+            device: None,
+            key: SettingKey::Mcp,
+            value,
+            base_revision,
+        };
+        assert!(matches!(
+            call(&mut home, &mut service, edit(SettingValue::Disabled, 0)),
+            LocalReply::Output(_)
+        ));
+        assert!(configure(&mut home, data, "second".into(), endpoint).is_err());
+        assert!(check(&mut home, data, "docs").is_err());
+        assert!(invoke(&home, data, "docs", "read", &json!({}), true).is_err());
+        let mut probes = Probes::default();
+        probes.start(&home, data);
+        assert!(probes.0.is_none());
+        assert!(matches!(
+            call(&mut home, &mut service, edit(SettingValue::Configured, 1)),
+            LocalReply::Output(_)
+        ));
+        assert_eq!(
+            invoke(&home, data, "docs", "read", &json!({}), true).unwrap(),
+            json!({"content":"ok"})
+        );
+    }
+
+    #[test]
+    fn local_mcp_discovery_consent_and_withdrawal() {
+        let temp = tempfile::tempdir().unwrap();
+        let program = temp.path().join("server");
+        local_server(&program);
         let (mut home, mut service) = open(temp.path());
         let name = String::from("docs");
         assert_eq!(

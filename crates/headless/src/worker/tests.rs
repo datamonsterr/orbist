@@ -64,6 +64,73 @@ fn verified_cap_changes_worker_poll_after_restart() -> TestResult {
 }
 
 #[test]
+fn installed_worker_settings_restrict_native_tools_and_mcp() -> TestResult {
+    use orbist_protocol::control::{SettingKey, SettingValue, Values};
+    orbist_trace::skip!("Inspect worker launch arguments after verified installation");
+    let temp = tempfile::tempdir()?;
+    let data = temp.path();
+    let state = data.join("worker");
+    let profile = Profile {
+        project: 7,
+        repository: "repo".into(),
+        revision: 1,
+        driver: "codex".into(),
+        account: "system-codex".into(),
+        grants: vec!["read".into()],
+    };
+    let (base, grants) =
+        super::runner::prepare_launch(&state, execution::Harness::Codex, &profile)?;
+    assert_eq!(grants, profile.grants);
+    assert!(
+        base.arguments
+            .iter()
+            .any(|a| a.contains("danger-full-access"))
+    );
+    desktop::install_revision(
+        data,
+        1,
+        &Values::from([
+            (SettingKey::Permission, SettingValue::Ask),
+            (SettingKey::Mcp, SettingValue::Disabled),
+        ]),
+    )?;
+    let (launch, grants) =
+        super::runner::prepare_launch(&state, execution::Harness::Codex, &profile)?;
+    assert!(grants.is_empty());
+    assert!(launch.arguments.iter().any(|a| a == "mcp_servers={}"));
+    assert!(
+        launch
+            .arguments
+            .iter()
+            .any(|a| a == r#"approval_policy="on-request""#)
+    );
+    assert!(
+        !launch
+            .arguments
+            .iter()
+            .any(|a| a.contains("danger-full-access"))
+    );
+    let managed = Profile {
+        account: "bob".into(),
+        ..profile
+    };
+    let root = state.join("drivers/bob");
+    fs::create_dir_all(&root)?;
+    fs::write(
+        root.join("config.toml"),
+        "[mcp_servers.docs]\ncommand='serve-docs'",
+    )?;
+    let (launch, _) = super::runner::prepare_launch(&state, execution::Harness::Codex, &managed)?;
+    assert!(
+        launch
+            .arguments
+            .iter()
+            .any(|a| a == "mcp_servers.docs.enabled=false")
+    );
+    Ok(())
+}
+
+#[test]
 fn suspended_worker_reports_blocked() {
     let (_, status, summary, _) = super::classify_outcome(false, Err(DriveError::Suspended));
     assert_eq!(status, Status::Blocked);

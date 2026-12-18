@@ -392,6 +392,13 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
                         peer.starts_with("desktop-") && number.parse::<u64>().is_ok()
                     })
         }
+        _ => allowed_workspace_request(role, request),
+    }
+}
+
+fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
+    orbist_trace::skip!("The remote session records refused workspace requests");
+    match request {
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
         LocalRequest::EditRule { .. }
         | LocalRequest::RemoveRule { .. }
@@ -3437,7 +3444,7 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
 }
 
 #[test]
-fn only_device_login_is_relayed_to_its_requester() {
+fn remote_roles_cannot_submit_secrets_or_mutate_account_settings() {
     let requests = [
         LocalRequest::Browser {
             task: "a".into(),
@@ -3491,7 +3498,10 @@ fn only_device_login_is_relayed_to_its_requester() {
             assert!(!allowed(role, &request.clone().keyed("nested".into())));
         }
     }
+}
 
+#[test]
+fn only_device_login_is_relayed_to_its_requester() {
     let mut view = tests::test_view("host");
     view.cloud = Some(Box::default());
     view.sign_ins.push(orbist_protocol::AccountSignInView {

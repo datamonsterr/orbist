@@ -65,10 +65,7 @@ fn intelligence_is_one_page_with_tabs(cx: &mut TestAppContext) {
     click(cx, "Codex · Work: More");
     assert_seen(
         cx,
-        &[
-            "Codex · Work: Disconnect",
-            "Codex · Work: Bind crewmate",
-        ],
+        &["Codex · Work: Disconnect", "Codex · Work: Bind crewmate"],
     );
     click(cx, "Codex · Work: Make active");
     assert_seen(cx, &["Codex · Work: active"]);

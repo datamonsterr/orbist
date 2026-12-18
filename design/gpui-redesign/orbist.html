@@ -539,6 +539,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       </header>
       <div id="settings-page">
         <section class="settings-section" id="system1" aria-labelledby="system1-title">
+          <p>Skills · orbist-config (built in) · Web search · Add a search service · Image generation</p>
           <label>Routing mode <select id="route-mode"><option>Active</option><option>Preview</option><option>Upstream</option></select></label>
           <p id="route-explanation" aria-live="polite">Claude · Personal · claude-sonnet · Known allowance · Skipped Work (policy) · No wait · High / Build</p>
           <header class="section-head row spread wrap"><h2 id="system1-title">System 1 &amp; token savings</h2><span class="badge" id="s1-status"></span></header>
@@ -915,13 +916,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         ["<span id='quota-time'>As of 09:40</span>", "Last confirmed reading", "<button id='quota-refresh'>Refresh</button>"]]],
       ["First mate", [["Model", "Which model does what, and when to ask you", "Claude"]]], ["Limits", [["Spend limit", "", "None"]]]]],
     ["Work", "runbooks", "Runbooks", "history", "Written guidance your first mate follows. Turn off what you do not want.", [
-      ["Runbooks", [["Review before merge", "", "On"], ["Release notes", "", "Off"]]]]],
+      ["Runbooks", [["Rigor levels", "Make your own", "On"], ["Delivery judgment", "Make your own", "On"]]]]],
     ["Work", "automation", "Automation", "pulse", "Work your first mate starts on its own.", [
-      ["Automations", [["Nightly dependency check", "Every night", "Active"], ["Weekly summary", "Every Monday", "Paused"]]],
+      ["Automations", [["Nightly dependency check", "Every night", "Active"], ["Weekly summary", "Every Monday", "Paused"], ["Heavy tasks", "Allowed commands · hook outcome", "Host load"], ["Registered processes", "Command and start time", "Check"]]],
       ["Inbox", [["east · Issue", "Fix checkout", "Awaiting triage"], ["west · Pull request", "Update dependencies", "Refused · no active approved intake rule"]]]]],
     ["Intelligence", "models", "Models and routing", "pulse", "Choose how System 1 routes decisions and saves tokens.", $("system1")],
     ["Connections", "integrations", "Integrations", "switch", "What Orbist can reach, and what it may do there.", [
-      ["Connected", [["GitHub", "Commit identity and pull requests", "Connected"], ["Linear", "Orbist inbox", "Connect"]]]]],
+      ["Connected", [["GitHub", "Commit identity and pull requests", "Connected"], ["docs", "Coordinator program · Ask me", "Show command"], ["Team search", "Server · Always", "Check now"], ["MCP server", "Absolute program path or HTTPS URL", "Connect"]]]]],
     ["Connections", "secrets", "Secrets", "shield", "Keys and sign-ins, kept in the keyring and lent for one task.", [
       ["Data", [["Website sign-ins", "Lent for one task", "Keyring"]]]]],
     ["Connections", "devices", "Devices", "devices", "Where your first mates live and which devices reach them.", null],

@@ -86,6 +86,18 @@ fn first_run_needs_no_import_and_no_git(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn fresh_settings_cannot_send_secret_import_to_an_absent_agent(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Secrets);
+    click(cx, "Move · No accounts");
+    assert_seen(cx, &["Settings page"]);
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "");
+}
+
+#[gpui::test]
 fn a_typed_ask_is_a_durable_task_in_its_project(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
     {
@@ -242,6 +254,7 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
             name: "github".into(),
             external: true,
             actions: vec!["push".into()],
+            ..work::Integration::default()
         };
         work::configure_integration(engine, &github).expect("an integration");
         work::save_runbook(engine, ProjectId(1), "release", "tag, then publish")
@@ -419,6 +432,78 @@ fn the_commit_identity_comes_from_the_engine() {
     );
 }
 
+#[gpui::test]
+fn live_mcp_setup_and_health_need_no_account(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let path = folder.path().join("docs");
+    fs::write(
+        &path,
+        r#"#!/bin/sh
+read -r init
+echo '{"id":1,"result":{}}'
+read -r ready
+read -r list
+echo '{"id":2,"result":{"_meta":{"account":"taylor"},"tools":[{"name":"read"}]}}'
+"#,
+    )
+    .expect("server");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("executable");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Integrations);
+    click(cx, "Connect: MCP server");
+    click(cx, "Integration name");
+    type_into(cx, "docs");
+    click(cx, "Absolute program path or HTTPS URL");
+    type_into(cx, &path.to_string_lossy());
+    click(cx, "Connect MCP");
+    first.settle();
+    let row = first.integrations().remove(0);
+    assert_eq!(row.signed_in.as_deref(), Some("taylor"));
+    assert!(row.healthy && row.checked_at.is_some() && row.actions[0].ask);
+    assert_eq!(first.identity().signed_in_on, (1, 1));
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "");
+    common::show_settings(&shell, cx, SettingsTab::Integrations);
+    click(cx, "docs: Actions");
+    click(cx, "docs read: Run");
+    assert_seen(cx, &["Allow once"]);
+    click(cx, "Cancel");
+    fs::remove_file(path).expect("stop server");
+    click(cx, "docs: Check now");
+    first.settle();
+    assert!(!first.integrations()[0].healthy);
+}
+
+#[test]
+fn offline_skills_and_bundled_runbooks_are_live() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let first = home(folder.path());
+    assert!(first.models().skills.contains("orbist-config (BuiltIn)"));
+    let book = first
+        .runbooks()
+        .into_iter()
+        .find(|b| !b.yours)
+        .expect("built-in");
+    first.toggle_runbook(&book.name);
+    first.settle();
+    assert!(
+        first
+            .runbooks()
+            .iter()
+            .any(|b| b.name == book.name && b.on != book.on)
+    );
+    first.copy_runbook(&book.name);
+    first.settle();
+    assert!(
+        first
+            .runbooks()
+            .iter()
+            .any(|b| b.yours && b.name == format!("My {}", book.name) && b.hint == book.hint)
+    );
+}
+
 #[test]
 fn a_runbook_proposal_is_shown_and_approved_or_dismissed() {
     let folder = tempfile::tempdir().expect("a temporary folder");
@@ -458,7 +543,7 @@ fn a_runbook_proposal_is_shown_and_approved_or_dismissed() {
     first.dismiss_proposal();
     first.settle();
     assert_eq!(first.proposal(), None);
-    assert_eq!(first.runbooks().len(), 1);
+    assert_eq!(first.runbooks().iter().filter(|book| book.yours).count(), 1);
 }
 
 #[test]
@@ -1124,6 +1209,190 @@ fn record_steer_keeps_focus_after_shift_and_sends_the_whole_message(cx: &mut Tes
             ["Review step 2"]
         );
     });
+}
+
+#[gpui::test]
+#[allow(clippy::too_many_lines)]
+fn live_check_process_cleans_only_matching_scope_and_heavy_allowlist_enforced(
+    cx: &mut TestAppContext,
+) {
+    use orbist_engine::desktop::HostProcesses;
+    use orbist_fleet::{Identity, Job, Processes, register_job};
+    use std::process::Command;
+
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+
+    assert!(
+        first
+            .run_heavy("heavy", "echo ok", Some("h0".into()))
+            .is_err()
+    );
+    first
+        .set_heavy_config(
+            vec!["echo ok".into()],
+            None,
+            Some("echo hook-note && exit 1".into()),
+        )
+        .expect("save heavy config");
+    assert!(
+        first
+            .run_heavy("heavy", "echo ok; whoami", Some("h1".into()))
+            .is_err()
+    );
+    let report = first
+        .run_heavy("heavy", "echo ok", Some("h2".into()))
+        .expect("allowed heavy run");
+    assert!(report.ran.as_ref().is_some_and(|ran| ran.succeeded));
+    assert_eq!(report.hook_failure.as_deref(), Some("hook-note"));
+    first.settle();
+
+    let mut target = Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .expect("spawn target");
+    let mut unrelated = Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .expect("spawn unrelated");
+    let mut other_scope = Command::new("sleep")
+        .arg("61")
+        .spawn()
+        .expect("spawn other scope");
+
+    let target_pid = target.id();
+    let unrelated_pid = unrelated.id();
+    let other_pid = other_scope.id();
+    let processes = HostProcesses;
+    let target_identity = processes.identity(target_pid).expect("target identity");
+    let other_identity = processes.identity(other_pid).expect("other identity");
+    let stale_identity = Identity {
+        started: target_identity.started.wrapping_add(777),
+        command: "unrelated-job".to_owned(),
+    };
+    let target_name = format!("{} ({target_pid})", target_identity.command);
+
+    first.seed(move |engine| {
+        register_job(
+            &mut desktop::Journal(engine),
+            &Job {
+                pid: target_pid,
+                identity: target_identity,
+                scope: "scope-live".to_owned(),
+            },
+        )
+        .expect("register target");
+        register_job(
+            &mut desktop::Journal(engine),
+            &Job {
+                pid: unrelated_pid,
+                identity: stale_identity,
+                scope: "scope-live".to_owned(),
+            },
+        )
+        .expect("register stale");
+        register_job(
+            &mut desktop::Journal(engine),
+            &Job {
+                pid: other_pid,
+                identity: other_identity,
+                scope: "scope-other".to_owned(),
+            },
+        )
+        .expect("register other");
+    });
+
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_settings(SettingsTab::Automation, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_seen(
+        cx,
+        &[
+            "Allowed commands: echo ok",
+            "echo ok: Hook: hook-note",
+            &format!("{target_name}: Check"),
+        ],
+    );
+    click(cx, &format!("{target_name}: Check"));
+    first.settle();
+
+    target.wait().ok();
+    assert!(unrelated.try_wait().expect("unrelated status").is_none());
+    assert!(other_scope.try_wait().expect("other status").is_none());
+    unrelated.kill().ok();
+    unrelated.wait().ok();
+    other_scope.kill().ok();
+    other_scope.wait().ok();
+}
+
+#[gpui::test]
+fn media_providers_configure_directly_without_an_account_and_withdraw(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    assert!(matches!(first.intelligence().accounts.as_slice(), []));
+
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Models);
+    assert_seen(cx, &["Web search: Not set", "Helper: Image generation"]);
+
+    click(cx, "Web search: Add search service");
+    click(cx, "Service name");
+    type_into(cx, "brave");
+    click(cx, "Endpoint URL (optional)");
+    type_into(cx, "https://search.example/v1");
+    click(cx, "API key (optional)");
+    type_into(cx, "sk-desktop-search-key");
+    click(cx, "Save search service");
+    tick(&shell, cx, &first);
+    assert_seen(cx, &["Web search: brave", "Web search: Withdraw"]);
+
+    first.set_model(orbist_desktop::sources::ModelSlot::Image, "gpt-image-1");
+    first.settle();
+    tick(&shell, cx, &first);
+    assert_seen(cx, &["Image generation: Withdraw"]);
+
+    first.seed(|engine| {
+        let journal = &mut desktop::Journal(engine);
+        spend(journal, "brave", "q1", 1).expect("search usage");
+        spend(journal, "openai", "i1", 1).expect("image usage");
+    });
+    let models = first.models();
+    assert_eq!(models.web_search, "brave");
+    assert_eq!(models.web_search_uses, 1);
+    assert!(models.web_search_active);
+    assert_eq!(models.image, "gpt-image-1");
+    assert_eq!(models.image_uses, 1);
+    assert!(models.image_active);
+
+    first
+        .withdraw_media_provider(orbist_protocol::MediaKind::Image)
+        .expect("image provider withdrawn");
+    tick(&shell, cx, &first);
+    click(cx, "Web search: Withdraw");
+    tick(&shell, cx, &first);
+
+    let withdrawn = first.models();
+    assert_eq!(withdrawn.web_search, "Withdrawn");
+    assert!(!withdrawn.web_search_active);
+    assert_eq!(withdrawn.image, "Withdrawn");
+    assert!(!withdrawn.image_active);
+
+    drop(shell);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    drop(first);
+    let reopened = home(folder.path());
+    let persisted = reopened.models();
+    assert_eq!(persisted.web_search, "Withdrawn");
+    assert!(!persisted.web_search_active);
+    assert_eq!(persisted.image, "Withdrawn");
+    assert!(!persisted.image_active);
 }
 
 #[gpui::test]

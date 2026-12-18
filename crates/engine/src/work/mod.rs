@@ -14,6 +14,7 @@ mod heavy;
 mod inbox;
 mod intake;
 mod integrations;
+mod media;
 mod memory;
 mod notifications;
 mod outside;
@@ -69,7 +70,10 @@ pub use evidence::{
     record_check, require, resume_point,
 };
 pub use heavy::{
-    HeavyReport, Load, LoadProbe, Platform, ServiceAction, run_heavy, service_actions,
+    HeavyConfig, HeavyReport, HeavyStatus, HostLoadProbe, Load, LoadProbe, Platform, ServiceAction,
+    ServiceActionError, ServiceReport, ShellHooks, allowlist_matches, execute_host_service_action,
+    heavy_allowlist, heavy_config, last_heavy_status, run_heavy, run_heavy_command,
+    run_service_action, service_actions, service_report, set_heavy_allowlist, set_heavy_config,
 };
 pub use inbox::{
     SteerError, acknowledge, authorize, generation, inbox, pending, receive, steer, switch_model,
@@ -79,13 +83,20 @@ pub use intake::{
     submit_at, tasks, turns_for_targets,
 };
 pub use integrations::{
-    Health, Integration, IntegrationError, Reachable, configure_integration, enable_action,
-    enable_integration, integration_actions, integration_health, invoke_integration,
+    Configured, Health, Integration, IntegrationError, Reachable, configure_integration,
+    enable_action, enable_integration, integration_actions, integration_health, invoke_integration,
+    set_integration_policy,
 };
-pub use integrations::{IntegrationStatus, integration_statuses, probe_integrations};
+pub use integrations::{
+    IntegrationStatus, integration_statuses, probe_integrations, record_integration_check,
+};
+pub use media::{
+    MediaError, MediaProvider, configure_media_provider, invoke_media_provider,
+    invoke_media_provider_with, media_provider, media_providers, withdraw_media_provider,
+};
 pub use memory::{
-    MemoryError, applicable, copy_runbook, correct_context, enable_runbook, recall, remember,
-    save_runbook, shared_context, teach,
+    BUILT_IN, MemoryError, Runbook, applicable, built_in_runbooks, copy_runbook, correct_context,
+    enable_runbook, recall, remember, save_runbook, shared_context, teach,
 };
 pub use notifications::{
     Link, NoticeState, PublishError, back, choose, compose, follow, notice, notice_state, path,
@@ -111,8 +122,8 @@ pub use registry::{
     registered, removal_scope, remove_project, repository_identity, run_git, select_repository,
 };
 pub use resources::{
-    Entry, Kind, Recalled, Skill, Source, enable_collection, home_instructions, recall_entries,
-    resolve_skills, save_entry,
+    Entry, Kind, ORBIST_CONFIG, Recalled, Skill, Source, enable_collection, home_instructions,
+    recall_entries, resolve_skills, save_entry, skill_bank,
 };
 pub use retention::{close_task, history_export, pin_task, retain_tasks};
 pub use spec::{

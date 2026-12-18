@@ -59,7 +59,7 @@ impl ServerHandler for Actions {
     fn get_info(&self) -> ServerConfig {
         orbist_trace::skip!("Static built-in skill is part of MCP initialization");
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_instructions(include_str!("orbist-config.md"))
+            .with_instructions(orbist_engine::work::ORBIST_CONFIG)
     }
 
     async fn list_tools(

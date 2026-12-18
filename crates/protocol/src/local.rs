@@ -267,6 +267,10 @@ pub enum LocalRequest {
     RemoveRule {
         rule: u64,
     },
+    CopyRunbook {
+        name: String,
+        project: u64,
+    },
     EnableRunbook {
         project: u64,
         name: String,
@@ -282,6 +286,29 @@ pub enum LocalRequest {
     RemoveJob {
         scope: String,
         pid: u32,
+    },
+    CheckProcess {
+        pid: u32,
+        scope: String,
+    },
+    SetHeavyConfig {
+        allowlist: Vec<String>,
+        #[serde(default)]
+        pre_hook: Option<String>,
+        #[serde(default)]
+        post_hook: Option<String>,
+    },
+    RunHeavy {
+        task: String,
+        command: String,
+        #[serde(default)]
+        effect: Option<String>,
+    },
+    ServiceReport,
+    RunServiceAction {
+        action: String,
+        #[serde(default)]
+        confirmed: bool,
     },
     Follow {
         target: NavigationTarget,
@@ -358,6 +385,24 @@ pub enum LocalRequest {
     DisconnectForge {
         forge: String,
     },
+    ConfigureIntegration {
+        name: String,
+        endpoint: String,
+    },
+    CheckIntegration {
+        name: String,
+    },
+    SetIntegrationPolicy {
+        name: String,
+        action: String,
+        ask: bool,
+    },
+    InvokeIntegration {
+        name: String,
+        action: String,
+        arguments: serde_json::Value,
+        confirmed: bool,
+    },
     EnableIntegration {
         name: String,
         enabled: bool,
@@ -369,6 +414,24 @@ pub enum LocalRequest {
     },
     RemoveIntegration {
         name: String,
+    },
+    ConfigureMediaProvider {
+        kind: MediaKind,
+        name: String,
+        #[serde(default)]
+        model: String,
+        #[serde(default)]
+        endpoint: String,
+        #[serde(default)]
+        api_key: Option<String>,
+    },
+    WithdrawMediaProvider {
+        kind: MediaKind,
+    },
+    InvokeMediaProvider {
+        kind: MediaKind,
+        effect: String,
+        prompt: String,
     },
     ExpireSession {
         task: String,
@@ -428,6 +491,13 @@ pub enum LocalRequest {
     ExportCorpus {
         path: String,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    Search,
+    Image,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

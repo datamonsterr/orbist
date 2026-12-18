@@ -46,7 +46,7 @@ mod usage;
 mod vault;
 
 pub use crate::desktop::dispatch_recovery;
-pub use actions::{ACTIONS, ActionError, act, reconcile_action};
+pub use actions::{ACTIONS, ActionError, act, mcp_request, reconcile_action};
 pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, mask_account_label,
     sign_ins,

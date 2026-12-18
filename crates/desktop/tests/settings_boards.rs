@@ -249,6 +249,8 @@ fn integrations_expand_to_permissions_and_offer_more(cx: &mut TestAppContext) {
         &["GitHub Create issues, on", "Create issues: asks first"],
     );
     click(cx, "GitHub: Sign out and remove");
+    assert_seen(cx, &["Remove saved settings for GitHub?"]);
+    click(cx, "Remove");
     assert!(!seen(cx, "GitHub is healthy"));
 }
 

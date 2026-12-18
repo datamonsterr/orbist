@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver},
@@ -272,17 +272,21 @@ fn answer(lines: &Receiver<String>, id: u64, deadline: Instant) -> Option<Value>
     }
 }
 
-fn converse(server: &mut Child, tool: &str, arguments: &Value) -> Option<String> {
+fn converse(server: &mut Child, method: &str, params: &Value, patience: Duration) -> Option<Value> {
+    orbist_trace::skip!("MCP transport carries private tool arguments and responses");
     let stdout = server.stdout.take()?;
-    let (sender, lines) = mpsc::channel();
+    let (sender, lines) = mpsc::sync_channel(8);
     thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        for line in BufReader::new(stdout.take(4 << 20))
+            .lines()
+            .map_while(Result::ok)
+        {
             if sender.send(line).is_err() {
                 break;
             }
         }
     });
-    let deadline = Instant::now() + MCP_PATIENCE;
+    let deadline = Instant::now() + patience;
     send(
         server,
         &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
@@ -298,19 +302,35 @@ fn converse(server: &mut Child, tool: &str, arguments: &Value) -> Option<String>
     )?;
     send(
         server,
-        &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
-            "name": tool,
-            "arguments": arguments,
-        }}),
+        &json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params}),
     )?;
-    let reply = answer(&lines, 2, deadline)?;
+    answer(&lines, 2, deadline)
+}
+
+fn call(server: &Path, command: &[String], tool: &str, arguments: &Value) -> Option<String> {
+    orbist_trace::skip!("The effect journal records the admitted MCP call");
+    let reply = mcp_request(
+        server,
+        command,
+        "tools/call",
+        &json!({"name":tool,"arguments":arguments}),
+        MCP_PATIENCE,
+    )?;
     reply
         .get("result")
         .or_else(|| reply.get("error"))
         .map(Value::to_string)
 }
 
-fn call(server: &Path, command: &[String], tool: &str, arguments: &Value) -> Option<String> {
+#[must_use]
+pub fn mcp_request(
+    server: &Path,
+    command: &[String],
+    method: &str,
+    params: &Value,
+    patience: Duration,
+) -> Option<Value> {
+    orbist_trace::skip!("MCP transport must not trace endpoint configuration");
     let mut child = Command::new(server)
         .args(command)
         .stdin(Stdio::piped())
@@ -318,7 +338,7 @@ fn call(server: &Path, command: &[String], tool: &str, arguments: &Value) -> Opt
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let reply = converse(&mut child, tool, arguments);
+    let reply = converse(&mut child, method, params, patience);
     drop(child.kill());
     drop(child.wait());
     reply

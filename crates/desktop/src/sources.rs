@@ -430,6 +430,8 @@ pub trait SecretSource {
     fn check_keyring(&self);
     fn delete_history(&self);
     fn export_history(&self) -> Result<String, String>;
+    /// Stops commands Orbist started that a crash or restart left running.
+    fn stop_leftover_jobs(&self) -> Result<String, String>;
     fn check_secret(&self, name: &str) -> Result<(), String>;
     fn custom_endpoint(&self, base: &str, key: String) -> Result<(), String>;
 }

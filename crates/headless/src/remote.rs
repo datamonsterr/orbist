@@ -411,6 +411,10 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::WithdrawCommands { .. }
         | LocalRequest::RunCommand { .. }
         | LocalRequest::CommandRecord { .. }
+        | LocalRequest::ApplySetting { .. }
+        | LocalRequest::AppliedSettings
+        | LocalRequest::RunHeavy { .. }
+        | LocalRequest::CleanupJobs { .. }
         | LocalRequest::PinTask { .. }
         | LocalRequest::CloseTask { .. }
         | LocalRequest::RetainTasks { .. }
@@ -3293,6 +3297,17 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
             command: "pwd".into(),
         },
         LocalRequest::CommandRecord { task: "1".into() },
+        LocalRequest::ApplySetting {
+            name: "theme".into(),
+            revision: 1,
+            value: "dark".into(),
+        },
+        LocalRequest::AppliedSettings,
+        LocalRequest::RunHeavy {
+            task: "1".into(),
+            command: "pwd".into(),
+        },
+        LocalRequest::CleanupJobs { scope: "1".into() },
         LocalRequest::PinTask { task: "1".into() },
         LocalRequest::CloseTask {
             task: "1".into(),

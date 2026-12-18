@@ -1787,6 +1787,25 @@ impl SecretSource for Home {
             .map(|p| p.display().to_string())
             .map_err(|e| e.to_string())
     }
+    fn stop_leftover_jobs(&self) -> Result<String, String> {
+        orbist_trace::skip!("The service records the cleanup");
+        if self.link.mirror().remote {
+            return Err("Use the host computer".into());
+        }
+        let scope = desktop::JOB_SCOPE.to_owned();
+        match self.link.request(LocalRequest::CleanupJobs { scope })? {
+            LocalReply::Output(report) => {
+                let count = |key: &str| report[key].as_array().map_or(0, Vec::len);
+                Ok(format!(
+                    "{} stopped, {} could not be resolved",
+                    count("terminated"),
+                    count("unresolved")
+                ))
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Cleanup failed".into()),
+        }
+    }
     fn check_secret(&self, name: &str) -> Result<(), String> {
         orbist_trace::skip!("The service records the child check");
         self.credential(LocalRequest::CheckSecret { name: name.into() })

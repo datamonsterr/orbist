@@ -25,6 +25,7 @@ mod resources;
 mod retention;
 mod spec;
 mod spent;
+mod system;
 mod tools;
 mod turns;
 
@@ -66,6 +67,10 @@ pub use drift::{Drift, Reading, Sources, spec_drift};
 pub use evidence::{
     Resume, criteria, evidence, finish_task, finish_verified, finished_tasks, intend_edit,
     record_check, require, resume_point,
+};
+pub use system::{
+    Busy, CommandHooks, Limits, SystemLoad, SystemProcesses, TrackedShell, admit, parse_cpu_percent,
+    parse_identity,
 };
 pub use heavy::{
     HeavyReport, Load, LoadProbe, Platform, ServiceAction, run_heavy, service_actions,

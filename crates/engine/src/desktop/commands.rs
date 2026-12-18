@@ -1,7 +1,10 @@
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use orbist_domain::tasks::TaskId;
-use orbist_fleet::Coordinator;
+use orbist_fleet::{Applied, Coordinator, FileInstaller};
 use orbist_policy::{Operation, Permission};
 use orbist_store::{Export, Scope, Store};
 
@@ -30,13 +33,24 @@ pub fn allow_task_commands(
     Ok(())
 }
 
-pub fn run_task_command(
-    home: &mut Coordinator,
-    data: &Path,
-    task: &str,
-    command: &str,
-) -> Result<work::Ran, String> {
-    let mut journal = open_journal(data)?;
+/// The job scope every task command is registered under.
+pub const JOB_SCOPE: &str = "commands";
+const JOBS_FILE: &str = "jobs.redb";
+const SETTINGS_FILE: &str = "settings.redb";
+const SETTINGS_DIR: &str = "settings";
+const HOOKS_DIR: &str = "hooks";
+
+struct Prepared {
+    journal: Store,
+    directory: PathBuf,
+    scrubber: execution::Scrubber,
+    step: String,
+    operation: Operation,
+}
+
+fn prepare(home: &Coordinator, data: &Path, task: &str, command: &str) -> Result<Prepared, String> {
+    orbist_trace::skip!("Builds the operation; callers record the outcome");
+    let journal = open_journal(data)?;
     let task_id = TaskId(task.to_owned());
     let directory = super::runs(home)
         .ok()
@@ -71,19 +85,137 @@ pub fn run_task_command(
         config_revision: 1,
         secrets: BTreeMap::new(),
     };
+    Ok(Prepared {
+        journal,
+        directory,
+        scrubber,
+        step,
+        operation,
+    })
+}
+
+pub fn run_task_command(
+    home: &mut Coordinator,
+    data: &Path,
+    task: &str,
+    command: &str,
+) -> Result<work::Ran, String> {
+    let mut prepared = prepare(home, data, task, command)?;
+    let peer = home.identity().clone();
     let request = execution::Request {
-        effect: &step,
-        operation: &operation,
+        effect: &prepared.step,
+        operation: &prepared.operation,
         peer: &peer,
         now: home.now().0,
     };
-    let mut shell = work::LocalShell {
-        directory: &directory,
+    let mut jobs = Store::open(&data.join(JOBS_FILE)).map_err(|error| error.to_string())?;
+    let mut shell = work::TrackedShell {
+        directory: &prepared.directory,
+        journal: &mut jobs,
+        scope: JOB_SCOPE,
     };
-    let ran = work::run_command(home, &mut journal, &scrubber, &mut shell, &request)
-        .map_err(|error| error.to_string())?;
+    let ran = work::run_command(
+        home,
+        &mut prepared.journal,
+        &prepared.scrubber,
+        &mut shell,
+        &request,
+    )
+    .map_err(|error| error.to_string())?;
     orbist_trace::event!("command.ran", "task": task, "succeeded": ran.succeeded);
     Ok(ran)
+}
+
+/// Runs a granted task command under the load gate and the pre and post hooks
+/// in `<data>/hooks`. A busy or memory-starved machine holds the command
+/// before it starts; a `pre` hook that exits non-zero vetoes it.
+pub fn run_heavy_command(
+    home: &mut Coordinator,
+    data: &Path,
+    task: &str,
+    command: &str,
+) -> Result<work::HeavyReport, String> {
+    let mut probe = work::SystemLoad;
+    if let Err(busy) = work::admit(work::LoadProbe::sample(&mut probe), work::Limits::default()) {
+        orbist_trace::event!("heavy.held", "task": task, "reason": busy.to_string());
+        return Err(busy.to_string());
+    }
+    let mut prepared = prepare(home, data, task, command)?;
+    let peer = home.identity().clone();
+    let request = execution::Request {
+        effect: &prepared.step,
+        operation: &prepared.operation,
+        peer: &peer,
+        now: home.now().0,
+    };
+    let mut jobs = Store::open(&data.join(JOBS_FILE)).map_err(|error| error.to_string())?;
+    let mut shell = work::TrackedShell {
+        directory: &prepared.directory,
+        journal: &mut jobs,
+        scope: JOB_SCOPE,
+    };
+    let mut hooks = work::CommandHooks::new(data.join(HOOKS_DIR));
+    let report = work::run_heavy(
+        home,
+        &mut prepared.journal,
+        &mut hooks,
+        &mut probe,
+        &prepared.scrubber,
+        &mut shell,
+        &request,
+    )
+    .map_err(|error| error.to_string())?;
+    orbist_trace::event!("heavy.ran", "task": task, "started": report.ran.is_some(),
+        "hook_failed": report.hook_failure.is_some(), "cpu_percent": report.load.cpu_percent);
+    Ok(report)
+}
+
+/// Stops the process groups Orbist registered for `scope` that are still the
+/// recorded process. Task commands register under [`JOB_SCOPE`].
+pub fn cleanup_task_jobs(data: &Path, scope: &str) -> Result<orbist_fleet::Cleanup, String> {
+    let mut jobs = Store::open(&data.join(JOBS_FILE)).map_err(|error| error.to_string())?;
+    let cleanup = orbist_fleet::cleanup_jobs(&mut jobs, &mut work::SystemProcesses, scope)
+        .map_err(|error| error.to_string())?;
+    orbist_trace::event!("jobs.cleaned", "scope": scope,
+        "terminated": cleanup.terminated.len(), "unresolved": cleanup.unresolved.len());
+    Ok(cleanup)
+}
+
+/// Applies one setting to this computer through [`orbist_fleet::apply_setting`]
+/// with the production [`orbist_fleet::FileInstaller`], and returns the
+/// verified receipt. `revision` must rise for a changed value; a repeat of a
+/// recorded revision returns the recorded receipt. This is the entry point the
+/// per-device settings picker calls.
+pub fn apply_device_setting(
+    data: &Path,
+    name: &str,
+    revision: u64,
+    value: &str,
+) -> Result<Applied, String> {
+    let mut journal = Store::open(&data.join(SETTINGS_FILE)).map_err(|error| error.to_string())?;
+    let mut installer = FileInstaller::new(data.join(SETTINGS_DIR));
+    let wanted = Applied {
+        name: name.to_owned(),
+        revision,
+        value: value.to_owned(),
+    };
+    match orbist_fleet::apply_setting(&mut journal, &mut installer, &wanted) {
+        Ok(receipt) => {
+            orbist_trace::event!("setting.applied", "name": name, "revision": receipt.revision);
+            Ok(receipt)
+        }
+        Err(error) => {
+            orbist_trace::event!("setting.refused", "name": name);
+            Err(error.to_string())
+        }
+    }
+}
+
+/// The receipts of every setting applied to this computer.
+pub fn applied_device_settings(data: &Path) -> Result<Vec<Applied>, String> {
+    orbist_trace::skip!("Read-only listing");
+    let journal = Store::open(&data.join(SETTINGS_FILE)).map_err(|error| error.to_string())?;
+    orbist_fleet::applied_settings(&journal).map_err(|error| error.to_string())
 }
 
 pub fn export_history(home: &Coordinator) -> Result<Export, String> {

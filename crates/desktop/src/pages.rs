@@ -133,6 +133,7 @@ pub enum Intent {
     CheckKeyring,
     DeleteHistory,
     ExportHistory,
+    StopJobs,
     ReviewHistory(bool),
     CheckSecret(String),
     CustomEndpoint,
@@ -513,6 +514,9 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             if state.history_confirmation.take() == Some(true) {
                 state.vault_notice = Some(sources.export_history().unwrap_or_else(|error| error));
             }
+        }
+        Intent::StopJobs => {
+            state.vault_notice = Some(sources.stop_leftover_jobs().unwrap_or_else(|error| error));
         }
         Intent::CheckSecret(name) => {
             state.vault_notice = Some(

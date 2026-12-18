@@ -388,6 +388,41 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
                     .map(|ran| json!({ "succeeded": ran.succeeded, "output": ran.output })),
             );
         }
+        LocalRequest::ApplySetting {
+            name,
+            revision,
+            value,
+        } => {
+            return output(
+                desktop::apply_device_setting(data, &name, revision, &value)
+                    .and_then(|receipt| serde_json::to_value(receipt).map_err(text)),
+            );
+        }
+        LocalRequest::AppliedSettings => {
+            return output(
+                desktop::applied_device_settings(data)
+                    .and_then(|receipts| serde_json::to_value(receipts).map_err(text)),
+            );
+        }
+        LocalRequest::RunHeavy { task, command } => {
+            return output(
+                desktop::run_heavy_command(home, data, &task, &command).map(|report| {
+                    json!({
+                        "started": report.ran.is_some(),
+                        "succeeded": report.ran.as_ref().is_some_and(|ran| ran.succeeded),
+                        "output": report.ran.map(|ran| ran.output),
+                        "cpu_percent": report.load.cpu_percent,
+                        "free_mib": report.load.ram_mib,
+                        "hook_failure": report.hook_failure,
+                    })
+                }),
+            );
+        }
+        LocalRequest::CleanupJobs { scope } => {
+            return output(desktop::cleanup_task_jobs(data, &scope).map(|cleanup| {
+                json!({ "terminated": cleanup.terminated, "unresolved": cleanup.unresolved })
+            }));
+        }
         LocalRequest::CommandRecord { task } => {
             return output(
                 work::command_record(home, &TaskId(task))

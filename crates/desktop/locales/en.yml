@@ -653,6 +653,7 @@ _version: 1
 "Steps": "Steps"
 "Stop all crewmates": "Stop all crewmates"
 "Stop browser": "Stop browser"
+"Stop leftover commands": "Stop leftover commands"
 "Style": "Style"
 "Style: Change": "Style: Change"
 "Summarize at": "Summarize at"

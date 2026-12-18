@@ -1413,6 +1413,10 @@ impl SecretSource for FixtureSettings {
         orbist_trace::skip!("Fixture has no local vault");
         Err("Preview only".into())
     }
+    fn stop_leftover_jobs(&self) -> Result<String, String> {
+        orbist_trace::skip!("Fixture starts no commands");
+        Err("Preview only".into())
+    }
     fn check_secret(&self, _: &str) -> Result<(), String> {
         orbist_trace::skip!("Preview never launches children");
         Err("Preview only".into())

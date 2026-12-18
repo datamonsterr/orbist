@@ -349,6 +349,25 @@ pub enum LocalRequest {
     CommandRecord {
         task: String,
     },
+    /// Applies one setting on this computer and returns the verified receipt.
+    /// Local only: the value is written to the device.
+    ApplySetting {
+        name: String,
+        revision: u64,
+        value: String,
+    },
+    /// Lists the receipts of the settings applied on this computer.
+    AppliedSettings,
+    /// Runs a granted task command under the load gate and the hooks.
+    RunHeavy {
+        task: String,
+        command: String,
+    },
+    /// Stops the registered processes Orbist started for a task and reports
+    /// what ended and what could not be resolved.
+    CleanupJobs {
+        scope: String,
+    },
     PinTask {
         task: String,
     },

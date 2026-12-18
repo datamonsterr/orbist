@@ -32,7 +32,10 @@ pub use catalog::{
 pub use checkpoints::{
     CaptureError, RecoveryView, capture_run, capture_runs, recovery_summary, recovery_view,
 };
-pub use commands::{allow_task_commands, export_history, run_task_command};
+pub use commands::{
+    JOB_SCOPE, allow_task_commands, applied_device_settings, apply_device_setting,
+    cleanup_task_jobs, export_history, run_heavy_command, run_task_command,
+};
 pub use decisions::{Decision, answer, decisions, record_decision};
 pub(crate) use host::working;
 pub use host::{

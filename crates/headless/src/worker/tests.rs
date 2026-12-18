@@ -96,7 +96,7 @@ fn installed_worker_settings_restrict_native_tools_and_mcp() -> TestResult {
     )?;
     let (launch, grants) =
         super::runner::prepare_launch(&state, execution::Harness::Codex, &profile)?;
-    assert!(grants.is_empty());
+    assert_eq!(grants, Vec::<String>::new());
     assert!(launch.arguments.iter().any(|a| a == "mcp_servers={}"));
     assert!(
         launch
@@ -1915,10 +1915,11 @@ fn verified_diagnostics_controls_worker_health_trace() -> TestResult {
         desktop::install_revision(data, edit.desired, &edit.values)?;
         worker.load_device_cap(data)?;
         let mut events = orbist_trace::subscribe();
-        worker.trace_health(123456789);
+        worker.trace_health(123_456_789);
         let mut found = false;
         while let Ok(event) = events.try_recv() {
-            found |= event["event"] == "worker.health" && event["fields"]["free_mib"] == 123456789;
+            found |=
+                event["event"] == "worker.health" && event["fields"]["free_mib"] == 123_456_789;
         }
         assert_eq!(found, expected);
     }

@@ -12,6 +12,7 @@
 
 #### Features
 
+- **Import an existing agent-home** — Preview files, profiles, tools and exclusions in Settings → Projects before copying to a new folder.
 - **Dictate requests on the desktop** — Connect an OpenAI-compatible transcription endpoint and speak your request.
 - **Switch first mates and motion from the toolbar** — Open the first-mate switcher, motion controls and shortcut help by mouse or keyboard. Pause all in the tray pauses automation until you resume it.
 

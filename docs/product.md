@@ -463,6 +463,8 @@ Take all computers offline. From an authorized phone revoke a lost device, opt i
 
 Orbist owns schema, platform and harness adapters, credential custody, installation, enrollment, skill discovery, First Mate skills, MCP and hook lifecycle, synchronization, deployment and recovery. Agent-home selects tool versions, values and secret references, templates, skills, MCP definitions, custom hooks, setup recipes, instructions and device overrides.
 
+In **Settings → Projects → Import agent-home** on the home computer, choose a Git checkout or mixed local installation. Enter the source folder and optionally a new destination. Leave the destination blank for Orbist to choose. Preview shows the warning, up to six entries each for files, profiles and tools, remaining counts and the number of omitted items. Changing the source or installation type, or cancelling, clears the preview and acknowledgment. Import requires a current preview and shows the destination or refusal in the same section.
+
 Import an existing Git agent-home into an Orbist home without reorganizing the source. Preserve manifests, skills, templates and scripts as data. For a mixed local installation warn about private data and ambiguous ownership, preview exclusions and require acknowledgment before writing. Preserve the source and reject destination collisions. Import grants no execution rights.
 
 Detect, reuse, pin, install, update and verify selected coding tools with native adapters. Selecting a new agent provisions it within grants. Reconcile only changed inputs after merge and reconnect. Skip verified steps. Surface drift and preserve the last working snapshot on failure.

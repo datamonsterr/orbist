@@ -330,6 +330,7 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
             section(tr!("Workspaces"), workspace_section(shell, cx)),
             section(tr!("Add project"), add(shell, state, cx)),
             section(tr!("Where they live"), lives),
+            super::import::view(shell, cx),
         ],
     )
 }

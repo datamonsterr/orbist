@@ -1106,7 +1106,52 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div id="account-edit" hidden><select aria-label="Account setting" id="account-setting">${["Rename","Use on","Bind first mate","Bind crewmate","Share account","Model slot","Token price","Spending budget","Reserve for interactive","Concurrency cap","Cooldown","Pause","Resume","Disconnect"].map(name => `<option>${name}</option>`).join("")}</select>
       <input id="account-value" aria-label="Setting value"><button id="account-save">Save</button><button id="account-cancel">Cancel</button></div>
       <div role="status" id="account-status">Preview only · Never enter a real key</div>`) + html;
+    if (id === "projects") html += panel("Import agent-home", `
+      <label class="list-row">Source folder on this computer <input id="import-source" placeholder="/home/example"></label>
+      <label class="list-row">New destination folder <input id="import-target" placeholder="Leave blank to choose automatically"></label>
+      <label class="list-row">Source type <select id="import-mode"><option value="git">Git checkout</option><option value="local">Mixed local installation</option></select></label>
+      <div id="import-review" class="list-row" role="status">Simulation only</div>
+      <label id="import-risk" class="list-row" hidden><input type="checkbox" id="import-ack"> I understand the privacy risks</label>
+      <div class="list-row"><button id="import-preview">Preview</button><button id="import-cancel" hidden>Cancel</button><button id="import-apply" disabled>Import</button></div>
+      <div role="status" id="import-result"></div>`);
     $("settings-page").innerHTML = html;
+    if (id === "projects") {
+      const source = $("import-source"), target = $("import-target"), mode = $("import-mode");
+      const review = $("import-review"), risk = $("import-risk"), ack = $("import-ack");
+      const apply = $("import-apply"), cancel = $("import-cancel"), result = $("import-result");
+      const clear = () => {
+        risk.hidden = cancel.hidden = apply.disabled = true;
+        ack.checked = false;
+        review.textContent = "Simulation only";
+        result.textContent = "";
+      };
+      source.oninput = mode.onchange = cancel.onclick = clear;
+      target.oninput = () => { result.textContent = ""; };
+      $("import-preview").onclick = () => {
+        clear();
+        if (!source.value.trim()) {
+          result.textContent = "Expected an existing source directory, not a link";
+          return;
+        }
+        const local = mode.value === "local";
+        review.innerHTML = local
+          ? "Local settings and skills may contain private data or instructions. Credentials, runtime state and links are excluded.<br>Files (1) · .codex/skills/review/SKILL.md<br>Profiles (1) · codex<br>Tools (0)<br>Items omitted: 2"
+          : "Review selection carefully. Credentials and runtime secrets are excluded.<br>Files (2) · AGENTS.md, manifest/tools.json<br>Profiles (0)<br>Tools (1) · codex 0.110.0<br>Items omitted: 1";
+        cancel.hidden = false;
+        risk.hidden = !local;
+        apply.disabled = local;
+      };
+      ack.onchange = () => { apply.disabled = !ack.checked; };
+      apply.onclick = () => {
+        const path = target.value.trim() || "/home/example/orbist/imported-home-1";
+        if (path === source.value) {
+          result.textContent = "Choose a new destination outside imported directories";
+          return;
+        }
+        clear();
+        result.textContent = "Imported to " + path + " · Simulation only";
+      };
+    }
     if (id === "intelligence") {
       $("login-start").onclick = () => {
         const method = $("login-method").value;

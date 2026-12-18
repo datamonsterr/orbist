@@ -122,6 +122,7 @@ pub(crate) fn read_with(
         forge: None,
         pinned_notes: desktop::pinned_notes(home)?,
     };
+    push_mcp_cards(home, &snapshot.approvals, &mut view.cards);
     let projects = desktop::projects(home)?;
     mate(
         home,
@@ -147,6 +148,10 @@ pub(crate) fn read_with(
             });
         }
     }
+    for card in &mut view.cards {
+        card.lead = desktop::scrubbed(&card.lead);
+        card.update = desktop::scrubbed(&card.update);
+    }
     let ready: HashMap<_, _> = snapshot
         .runs
         .iter()
@@ -161,6 +166,27 @@ pub(crate) fn read_with(
         }
     });
     Ok(view)
+}
+
+fn push_mcp_cards(home: &mut Coordinator, approvals: &[Approval], cards: &mut Vec<CardView>) {
+    orbist_trace::skip!("Projects local MCP approvals without tracing command details");
+    for approval in approvals.iter().filter(|a| a.task == "mcp-proxy") {
+        let mut lead = desktop::scrubbed(&approval.summary);
+        if !approval.current(home) {
+            lead.push_str(
+                " · Command revision changed. Always is unavailable. Request a new launch.",
+            );
+        }
+        cards.push(CardView {
+            id: approval.id.clone(),
+            task: approval.task.clone(),
+            kind: CardKind::Approval,
+            lead,
+            update: approval.id.clone(),
+            risk: Some(approval.risk.clone()),
+            command: Some(approval.command.clone()),
+        });
+    }
 }
 
 pub(crate) fn steer_target(home: &Coordinator, run: &Run) -> Option<String> {

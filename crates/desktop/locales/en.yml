@@ -1654,6 +1654,8 @@ _version: 1
 "Remove the app": "Remove the app"
 "Missing confirmation pipe": "Missing confirmation pipe"
 "Already quitting": "Already quitting"
+"Ended": "Ended"
+"Set by your organization · {source} · {count} settings": "Set by your organization · {source} · {count} settings"
 "Orbist → Machine setup": "Orbist → Machine setup"
 "Machine setup · {done} of {total} steps": "Machine setup · {done} of {total} steps"
 "ENV-{id} · Orbist → Machine setup": "ENV-{id} · Orbist → Machine setup"

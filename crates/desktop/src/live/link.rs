@@ -219,6 +219,7 @@ pub(super) struct Mirror {
     records: Vec<(Scope, Vec<Record>)>,
     wanted: Vec<Scope>,
     pub system1_scope: Option<System1Scope>,
+    pub permissions: orbist_protocol::local::PermissionView,
     pub system1: Option<System1Snapshot>,
     pub state: State,
     pub fallback: Option<String>,
@@ -970,6 +971,10 @@ impl Worker {
                 .collect::<Result<Vec<Record>, _>>()?;
             records.push((scope, found));
         }
+        let permissions = match call(socket, &LocalRequest::ReadPermissions) {
+            Ok(LocalReply::Output(value)) => serde_json::from_value(value).unwrap_or_default(),
+            _ => orbist_protocol::local::PermissionView::default(),
+        };
         let system1 = match call(socket, &LocalRequest::ReadSystem1 { scope }) {
             Ok(LocalReply::System1(snapshot)) => Some(snapshot),
             _ => None,
@@ -983,6 +988,7 @@ impl Worker {
             || cards_changed
             || drawn(mirror.view.as_ref()) != drawn(Some(&view))
             || kept(&mirror.records) != kept(&records)
+            || mirror.permissions != permissions
             || mirror.system1 != system1;
         let minutes = mirror
             .invite
@@ -998,6 +1004,7 @@ impl Worker {
         mirror.transition(State::Connected);
         mirror.view = Some(*view);
         mirror.records = records;
+        mirror.permissions = permissions;
         mirror.system1 = system1;
         if changed {
             mirror.version += 1;
@@ -1067,6 +1074,7 @@ impl Link {
             records: Vec::new(),
             wanted: vec![Scope::Engine],
             system1_scope: None,
+            permissions: orbist_protocol::local::PermissionView::default(),
             system1: None,
             state: State::default(),
             fallback: None,
@@ -1244,6 +1252,7 @@ mod tests {
             records: Vec::new(),
             wanted: vec![Scope::Engine],
             system1_scope: None,
+            permissions: orbist_protocol::local::PermissionView::default(),
             system1: None,
             state: State::default(),
             fallback: None,

@@ -70,6 +70,7 @@ fn live_trace_links_requests_approvals_sessions_and_interruptions() {
     let approval = view.approvals[0].id.clone();
     assert_eq!(
         client.call(&LocalRequest::Approve {
+            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
             approval,
             allow: true
         }),
@@ -142,4 +143,60 @@ fn live_trace_links_requests_approvals_sessions_and_interruptions() {
             .iter()
             .any(|row| row["fields"]["task"] == stopped && row["fields"]["text"] == "[redacted]")
     );
+}
+
+fn keychain_shared() -> bool {
+    cfg!(target_os = "linux") || std::env::var("ORBIST_KEYRING").as_deref() == Ok("1")
+}
+
+#[test]
+fn vault_canary_is_absent_from_timeline_cards_and_debug_trace() {
+    use orbist_engine::execution::{DeviceVault, Vault};
+    if !keychain_shared() {
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path();
+    let state = dir.join("home");
+    let vault = DeviceVault::new(&state);
+    let canary = "orchid-canary-42013";
+    vault.store("host-canary", &canary.into()).unwrap();
+    let traces = dir.join("traces");
+    let bin = agent(
+        dir,
+        &AGENT
+            .replace("tool-canary", canary)
+            .replace("finished the check", &format!("finished {canary}")),
+    );
+    let mut command = process::Command::new(env!("CARGO_BIN_EXE_orbist-headless"));
+    command.arg("--debug").env("ORBIST_TRACE_DIR", &traces);
+    let (service, _) = start_coordinator(&mut command, &state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    let task = ask(&mut client, "run", "check this change");
+    let view = client.until(|view| !view.approvals.is_empty());
+    assert!(view.cards.iter().any(|c| c.lead.contains("[masked]")));
+    assert!(!serde_json::to_string(&view).unwrap().contains(canary));
+    assert_eq!(
+        client.call(&LocalRequest::Approve {
+            approval: view.approvals[0].id.clone(),
+            allow: true,
+            lifetime: orbist_protocol::local::ApprovalLifetime::Once
+        }),
+        LocalReply::Done
+    );
+    let view = client.until(|view| {
+        view.runs
+            .iter()
+            .any(|run| run.task == task && run.status == CrewStatus::Landed)
+    });
+    assert!(!serde_json::to_string(&view).unwrap().contains(canary));
+    assert!(
+        view.turns
+            .iter()
+            .any(|turn| turn.message.contains("finished [masked]"))
+    );
+    drop(client);
+    drop(service);
+    assert_ne!(read_trace(&traces), [] as [Value; 0]);
+    vault.remove("host-canary").unwrap();
 }

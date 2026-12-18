@@ -4,7 +4,7 @@ use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_store::Change;
 use serde::{Deserialize, Serialize};
 
-use super::{spec::content_digest, turns::git};
+use super::{spec::content_digest, turns::git_bytes};
 use crate::journal;
 
 #[derive(Debug, thiserror::Error)]
@@ -165,14 +165,16 @@ impl DeclaredRule<'_> {
         )
     }
 
-    fn text(&self) -> io::Result<String> {
+    fn blob(&self) -> io::Result<Vec<u8>> {
+        orbist_trace::skip!("Rule contents are private repository data");
         let object = format!("refs/heads/{}:{}", self.branch, self.file);
-        git(self.repository, &["cat-file", "blob", &object])
+        git_bytes(self.repository, &["cat-file", "blob", &object])
     }
 }
 
 pub fn approve_rule(home: &mut Coordinator, rule: &DeclaredRule<'_>) -> Result<(), RuleError> {
-    let digest = content_digest(rule.text()?.as_bytes());
+    orbist_trace::skip!("Keep private rule approval contents out of traces");
+    let digest = content_digest(&rule.blob()?);
     let change = journal::put(rule.key(), &digest)?;
     Ok(commit(home, &[change])?)
 }
@@ -181,7 +183,11 @@ pub fn effective_rule(
     home: &Coordinator,
     rule: &DeclaredRule<'_>,
 ) -> Result<Option<String>, RuleError> {
-    let text = rule.text()?;
+    orbist_trace::skip!("Read-only comparison of private rule contents");
+    let blob = rule.blob()?;
     let approved: Option<String> = journal::get(home, &rule.key())?;
-    Ok((approved == Some(content_digest(text.as_bytes()))).then_some(text))
+    if approved != Some(content_digest(&blob)) {
+        return Ok(None);
+    }
+    Ok(String::from_utf8(blob).ok())
 }

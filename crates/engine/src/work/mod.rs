@@ -155,8 +155,8 @@ pub use tools::{
     allow_commands, allow_limited_commands, command_record, run_command, run_observed,
     withdraw_commands,
 };
-pub(crate) use turns::git;
 pub use turns::{
     Attached, Binding, FollowError, attach, bind_worktree, checkpoint_turn, expire_session,
     finish_turn, follow_worktree, turn_completed,
 };
+pub(crate) use turns::{git, git_bytes};

@@ -117,13 +117,18 @@ const MARKER: &str = "orbist-binding";
 
 pub(crate) fn git(directory: &Path, arguments: &[&str]) -> io::Result<String> {
     orbist_trace::skip!("Git output can contain private repository content");
+    Ok(String::from_utf8_lossy(&git_bytes(directory, arguments)?).into_owned())
+}
+
+pub(crate) fn git_bytes(directory: &Path, arguments: &[&str]) -> io::Result<Vec<u8>> {
+    orbist_trace::skip!("Raw Git output can contain private repository content");
     let output = Command::new("git")
         .arg("-C")
         .arg(directory)
         .args(arguments)
         .output()?;
     if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        Ok(output.stdout)
     } else {
         Err(io::Error::other(
             String::from_utf8_lossy(&output.stderr).into_owned(),

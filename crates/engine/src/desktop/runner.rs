@@ -279,8 +279,9 @@ pub fn declaration_matches(home: &Coordinator, rule: &Rule) -> bool {
     let branch = default_branch(folder);
     let file = format!(".orbist/rules/{}.txt", rule.id);
     let object = format!("refs/heads/{branch}:{file}");
-    work::git(folder, &["cat-file", "blob", &object]).is_ok_and(|blob| blob == text)
-        && std::fs::read_to_string(folder.join(file)).is_ok_and(|copy| copy == text)
+    work::git_bytes(folder, &["cat-file", "blob", &object])
+        .is_ok_and(|blob| blob == text.as_bytes())
+        && std::fs::read(folder.join(file)).is_ok_and(|copy| copy == text.as_bytes())
 }
 
 impl Rule {

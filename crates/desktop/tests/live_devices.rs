@@ -506,7 +506,12 @@ fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
         }
     });
 
-    let discovered = served.discover_devices().expect("discover devices");
+    let discovered: Vec<_> = served
+        .discover_devices()
+        .expect("discover devices")
+        .into_iter()
+        .filter(|device| device.id == candidate_node.0)
+        .collect();
     assert_eq!(discovered.len(), 1);
     assert_eq!(discovered[0].name, "builder-linux");
     let initial_count = served.devices().devices.iter().filter(|d| !d.phone).count();

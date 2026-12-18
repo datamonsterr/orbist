@@ -118,9 +118,118 @@ fn kept(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     Some(section(tr!("Kept running"), divided(rows)))
 }
 
-pub fn list(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+fn heavy_section(shell: &Shell) -> Option<AnyElement> {
+    orbist_trace::skip!("Pure render of heavy command allowlist, host load, and hook outcome");
+    let heavy = shell.sources().heavy_summary()?;
+    let load = tr!(
+        "CPU {cpu}% · {ram} MiB",
+        cpu = heavy.cpu_percent,
+        ram = heavy.ram_mib
+    );
+    let allowed = if heavy.allowlist.is_empty() {
+        tr!("None configured").to_owned()
+    } else {
+        heavy.allowlist.join(", ")
+    };
+    let mut rows = vec![
+        row(format!("{}: {load}", tr!("Host load")))
+            .child(icon("terminal", 16.0, theme::quiet()))
+            .child(titled(tr!("Host load"), load))
+            .into_any_element(),
+        row(format!("{}: {allowed}", tr!("Allowed commands")))
+            .child(icon("shield", 16.0, theme::quiet()))
+            .child(titled(tr!("Allowed commands"), allowed))
+            .into_any_element(),
+    ];
+    if heavy.last_command.is_some() || heavy.hook_failure.is_some() {
+        let outcome = match (&heavy.hook_failure, heavy.last_succeeded) {
+            (Some(failure), _) => tr!("Hook: {failure}", failure = failure),
+            (None, Some(true)) => tr!("Succeeded").to_owned(),
+            (None, Some(false)) => tr!("Failed").to_owned(),
+            (None, None) => tr!("Vetoed").to_owned(),
+        };
+        let command = heavy
+            .last_command
+            .unwrap_or_else(|| tr!("Last heavy task").to_owned());
+        let color = if heavy.hook_failure.is_some() || heavy.last_succeeded == Some(false) {
+            theme::lava()
+        } else {
+            theme::quiet()
+        };
+        rows.push(
+            row(format!("{command}: {outcome}"))
+                .child(icon("alert", 16.0, color))
+                .child(titled(command, outcome))
+                .into_any_element(),
+        );
+    }
+    Some(section(tr!("Heavy tasks"), divided(rows)))
+}
+
+fn service_section(
+    shell: &Shell,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
+    orbist_trace::skip!("Pure render of macOS background service reporting and confirmation");
+    let service = shell.sources().background_service()?;
+    if !service.supported {
+        return None;
+    }
+    let detail = service.last_action.map_or_else(
+        || service.note.clone(),
+        |last| format!("{} · {last}", service.note),
+    );
+    let mut rows = Vec::new();
+    let mut entry = row(format!("{}: {detail}", tr!("macOS fseventsd")))
+        .child(icon("shield", 16.0, theme::quiet()))
+        .child(titled(tr!("macOS fseventsd"), detail));
+    if service.authorized && !state.confirming_fsevents {
+        entry = entry.child(outline(
+            tr!("Restart fseventsd"),
+            tr!("Restart fseventsd"),
+            Intent::PromptFsevents,
+            cx,
+        ));
+    }
+    rows.push(entry.into_any_element());
+    if service.authorized && state.confirming_fsevents {
+        rows.push(
+            row(tr!("Restart fseventsd on this Mac?").to_owned())
+                .child(icon("alert", 16.0, theme::ember()))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(size_of(13.0))
+                        .child(tr!("Restart fseventsd on this Mac?")),
+                )
+                .child(outline(
+                    tr!("Cancel"),
+                    tr!("Cancel"),
+                    Intent::CancelFsevents,
+                    cx,
+                ))
+                .child(
+                    outline(
+                        tr!("Confirm restart"),
+                        tr!("Confirm restart"),
+                        Intent::ConfirmFsevents,
+                        cx,
+                    )
+                    .border_color(theme::danger_edge())
+                    .text_color(theme::lava()),
+                )
+                .into_any_element(),
+        );
+    }
+    Some(section(tr!("Background services"), divided(rows)))
+}
+
+pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Pure render of Automation settings board; actions dispatch intents");
     let rules = shell.sources().rules();
-    let all_paused = !rules.is_empty() && rules.iter().all(|rule| rule.paused);
+    orbist_trace::skip!("Render automation and inbox rows");
+    let all_paused = shell.sources().all_paused();
     let mut head = Head::new(
         tr!("Automation"),
         tr!("Work your first mate starts on its own."),
@@ -144,21 +253,17 @@ pub fn list(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         .flex()
         .items_center()
         .gap(px(8.0));
-    let new = act(
-        tr!("New automation"),
-        Intent::Ask(tr!("Create an automation that ").to_owned()),
-        cx,
-    )
-    .h(px(34.0))
-    .px(px(16.0))
-    .rounded(px(10.0))
-    .border_1()
-    .border_color(theme::accent())
-    .bg(theme::accent_fill())
-    .text_size(size_of(13.0))
-    .child(icon("plus", 13.0, theme::text()))
-    .child(tr!("New automation"))
-    .child(keycap("N"));
+    let new = act(tr!("New automation"), Intent::CreateRule, cx)
+        .h(px(34.0))
+        .px(px(16.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(theme::accent())
+        .bg(theme::accent_fill())
+        .text_size(size_of(13.0))
+        .child(icon("plus", 13.0, theme::text()))
+        .child(tr!("New automation"))
+        .child(keycap("N"));
     let rows: Vec<_> = rules
         .iter()
         .enumerate()
@@ -174,7 +279,20 @@ pub fn list(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             .into_any_element(),
         section(tr!("Automations"), divided(rows)),
     ];
+    let inbox = shell.sources().inbox();
+    if !inbox.is_empty() {
+        body.push(section(
+            tr!("Inbox"),
+            divided(inbox.into_iter().map(|text| {
+                row(text.clone())
+                    .child(div().child(text))
+                    .into_any_element()
+            })),
+        ));
+    }
     body.extend(kept(shell, cx));
+    body.extend(heavy_section(shell));
+    body.extend(service_section(shell, state, cx));
     (head, body)
 }
 
@@ -238,6 +356,7 @@ fn form(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Render automation editor");
     let (frequency, _) = rule.schedule();
     let choose = |names: &[&str], make: fn(String) -> crate::sources::RuleChoice| {
         names
@@ -293,6 +412,11 @@ fn form(
         .items_center()
         .gap(px(12.0))
         .child(project)
+        .child(
+            div()
+                .child(tr!("Default branch"))
+                .child(shell.sources().branch(index)),
+        )
         .child(div().flex_1())
         .child(heading(tr!("Minutes between runs")))
         .child(field(tr!("Minutes between runs"), &shell.forms.minutes).w(px(80.0)))
@@ -433,7 +557,13 @@ fn exact(rule: &Rule, state: &PageState) -> AnyElement {
 }
 
 fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
-    let turn_on = (rule.state() != "On").then(|| {
+    orbist_trace::skip!("Render rule pause and approval controls");
+    let pause = if rule.paused {
+        tr!("Resume")
+    } else {
+        tr!("Pause")
+    };
+    let turn_on = (rule.state() != "On" && !rule.paused).then(|| {
         act(tr!("Turn on"), Intent::TurnOn(index), cx)
             .h(px(34.0))
             .px(px(16.0))
@@ -465,6 +595,12 @@ fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
             cx,
         ))
         .children(turn_on)
+        .child(outline(
+            pause,
+            pause,
+            Intent::PauseRule(index, !rule.paused),
+            cx,
+        ))
         .child(div().flex_1())
         .child(
             outline(tr!("Delete"), tr!("Delete"), Intent::DeleteRule(index), cx)

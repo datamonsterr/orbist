@@ -13,12 +13,12 @@ mod projects;
 mod records;
 mod restore;
 mod routes;
-mod runner;
+pub(crate) mod runner;
 pub use routes::{RouteDetails, latest_route, route_details};
 
 pub use activity::{
-    CostKind, DailyUsage, Member, Spend, Trace, jobs, members, remove_job, spends, traces,
-    usage_by_day,
+    CostKind, DailyUsage, HostProcesses, Member, Spend, Trace, check_jobs, jobs, members,
+    remove_job, spends, traces, usage_by_day,
 };
 pub use approvals::{
     Approval, Ruled, approve_proxy, decide_approval, decide_approval_always, decide_waiting,
@@ -28,7 +28,7 @@ pub use cards::{pin_note, pinned_notes, task_cards, unpin_note, upgrade_card};
 pub use catalog::{
     Account, AccountChange, Listed, Rule, Runbook, Secret, Slot, accounts, change_account,
     integrations, refresh_account_versions, remove_integration, remove_rule, remove_secret, rules,
-    runbooks, save_rule, save_secret, secrets, slots,
+    runbooks, save_rule, save_rule_at, save_secret, secrets, slots,
 };
 pub use checkpoints::{
     CaptureError, RecoveryView, capture_run, capture_runs, checkpoint_result, recovery_summary,
@@ -53,5 +53,6 @@ pub use records::{
 };
 pub use restore::restore_checkpoint;
 pub use runner::{
-    RuleEvent, RuleRun, RunnerError, note_run, pause_runner_rule, rule_runs, run_rules,
+    RuleEvent, RuleRun, RunnerError, declaration_matches, default_branch, next_run, note_run,
+    pause_runner_rule, rule_paused, rule_runs, run_rules,
 };

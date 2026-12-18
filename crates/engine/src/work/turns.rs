@@ -115,7 +115,8 @@ pub fn attach(
 
 const MARKER: &str = "orbist-binding";
 
-pub(super) fn git(directory: &Path, arguments: &[&str]) -> io::Result<String> {
+pub(crate) fn git(directory: &Path, arguments: &[&str]) -> io::Result<String> {
+    orbist_trace::skip!("Git output can contain private repository content");
     let output = Command::new("git")
         .arg("-C")
         .arg(directory)

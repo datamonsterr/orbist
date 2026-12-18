@@ -146,7 +146,8 @@ fn choice(
 const FOLDER_FORM: &str = "add folder";
 
 fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
-    let ask = |text: &str| Intent::Ask(text.to_owned());
+    orbist_trace::skip!("Rendering project settings only checks account availability");
+    let ask = |text: &str| shell.ask_setting(text.to_owned());
     let tiles = [
         (
             "search",
@@ -233,6 +234,7 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
 }
 
 pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Rendering project settings only checks account availability");
     let rows: Vec<_> = shell
         .sources()
         .projects()
@@ -249,13 +251,13 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
             .child(outline(
                 tr!("Choose folder"),
                 tr!("Choose folder"),
-                Intent::Ask(tr!("Keep new projects in ").to_owned()),
+                shell.ask_setting(tr!("Keep new projects in ").to_owned()),
                 cx,
             ))
             .child(link(
                 tr!("Use default"),
                 tr!("Use default"),
-                Intent::Ask(tr!("Keep new projects in the default folder").to_owned()),
+                shell.ask_setting(tr!("Keep new projects in the default folder").to_owned()),
                 cx,
             )),
     );
@@ -364,6 +366,7 @@ fn details(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Rendering project settings only checks account availability");
     let project = &settings.project;
     orbist_trace::skip!("Render project controls without logging private settings");
     let renaming = state.menu.as_deref() == Some("rename");
@@ -395,7 +398,7 @@ fn details(
     let scope = link(
         tr!("Scope: Edit"),
         tr!("Edit"),
-        Intent::Ask(tr!("Change what {a0} is for: ", a0 = project.name)),
+        shell.ask_setting(tr!("Change what {a0} is for: ", a0 = project.name)),
         cx,
     )
     .into_any_element();
@@ -436,7 +439,12 @@ fn details(
     divided(rows).into_any_element()
 }
 
-fn repository_rows(settings: &ProjectSettings, cx: &mut Context<Shell>) -> AnyElement {
+fn repository_rows(
+    shell: &Shell,
+    settings: &ProjectSettings,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Rendering project settings only checks account availability");
     let project = &settings.project;
     let mut rows: Vec<AnyElement> = project
         .repositories
@@ -452,7 +460,7 @@ fn repository_rows(settings: &ProjectSettings, cx: &mut Context<Shell>) -> AnyEl
             .child(outline(
                 tr!("{repository}: Move", repository = repository),
                 tr!("Move"),
-                Intent::Ask(tr!(
+                shell.ask_setting(tr!(
                     "Move the repository {repository} to ",
                     repository = repository
                 )),
@@ -468,7 +476,7 @@ fn repository_rows(settings: &ProjectSettings, cx: &mut Context<Shell>) -> AnyEl
             .child(outline(
                 tr!("Add a repository: Add"),
                 tr!("Add"),
-                Intent::Ask(tr!("Add a repository to {a0}: ", a0 = project.name)),
+                shell.ask_setting(tr!("Add a repository to {a0}: ", a0 = project.name)),
                 cx,
             ))
             .into_any_element(),
@@ -483,6 +491,7 @@ fn tags(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Rendering project settings only checks account availability");
     let mut rows: Vec<AnyElement> = settings
         .project
         .tags
@@ -494,7 +503,7 @@ fn tags(
                 .child(link(
                     tr!("{tag}: Edit", tag = tag),
                     tr!("Edit"),
-                    Intent::Ask(tr!("Change the tag {tag}: ", tag = tag)),
+                    shell.ask_setting(tr!("Change the tag {tag}: ", tag = tag)),
                     cx,
                 ))
                 .into_any_element()
@@ -820,7 +829,10 @@ pub fn page(
     )];
     let git = !settings.project.repositories.is_empty();
     if git {
-        body.push(section(tr!("Repositories"), repository_rows(&settings, cx)));
+        body.push(section(
+            tr!("Repositories"),
+            repository_rows(shell, &settings, cx),
+        ));
     }
     body.push(section(
         tr!("Tags"),

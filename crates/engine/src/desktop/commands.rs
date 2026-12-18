@@ -1,10 +1,7 @@
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, path::Path};
 
 use orbist_domain::tasks::TaskId;
-use orbist_fleet::{Applied, Coordinator, FileInstaller};
+use orbist_fleet::{Applied, Coordinator, FileInstaller, Job, Processes};
 use orbist_policy::{Operation, Permission};
 use orbist_store::{Export, Scope, Store};
 
@@ -27,30 +24,21 @@ pub fn allow_task_commands(
     let mut journal = open_journal(data)?;
     execution::permit(&mut journal, ACTION, Permission::Allow)
         .map_err(|error| error.to_string())?;
-    work::allow_commands(home, &TaskId(task.to_owned()), limit)
+    let limits = execution::limits::policy(&super::Journal(home), task)
+        .map_err(|error| error.to_string())?;
+    work::allow_limited_commands(home, &TaskId(task.to_owned()), limit, limits.commands)
         .map_err(|error| error.to_string())?;
     orbist_trace::event!("command.granted", "task": task, "limit": limit);
     Ok(())
 }
 
-/// The job scope every task command is registered under.
-pub const JOB_SCOPE: &str = "commands";
-const JOBS_FILE: &str = "jobs.redb";
-const SETTINGS_FILE: &str = "settings.redb";
-const SETTINGS_DIR: &str = "settings";
-const HOOKS_DIR: &str = "hooks";
-
-struct Prepared {
-    journal: Store,
-    directory: PathBuf,
-    scrubber: execution::Scrubber,
-    step: String,
-    operation: Operation,
-}
-
-fn prepare(home: &Coordinator, data: &Path, task: &str, command: &str) -> Result<Prepared, String> {
-    orbist_trace::skip!("Builds the operation; callers record the outcome");
-    let journal = open_journal(data)?;
+pub fn run_task_command(
+    home: &mut Coordinator,
+    data: &Path,
+    task: &str,
+    command: &str,
+) -> Result<work::Ran, String> {
+    let mut journal = open_journal(data)?;
     let task_id = TaskId(task.to_owned());
     let directory = super::runs(home)
         .ok()
@@ -85,53 +73,59 @@ fn prepare(home: &Coordinator, data: &Path, task: &str, command: &str) -> Result
         config_revision: 1,
         secrets: BTreeMap::new(),
     };
-    Ok(Prepared {
-        journal,
-        directory,
-        scrubber,
-        step,
-        operation,
-    })
-}
-
-pub fn run_task_command(
-    home: &mut Coordinator,
-    data: &Path,
-    task: &str,
-    command: &str,
-) -> Result<work::Ran, String> {
-    let mut prepared = prepare(home, data, task, command)?;
-    let peer = home.identity().clone();
     let request = execution::Request {
-        effect: &prepared.step,
-        operation: &prepared.operation,
+        effect: &step,
+        operation: &operation,
         peer: &peer,
         now: home.now().0,
     };
-    let mut jobs = Store::open(&data.join(JOBS_FILE)).map_err(|error| error.to_string())?;
-    let mut shell = work::TrackedShell {
-        directory: &prepared.directory,
-        journal: &mut jobs,
-        scope: JOB_SCOPE,
+    let mut shell = work::LocalShell {
+        directory: &directory,
     };
-    let ran = work::run_command(
-        home,
-        &mut prepared.journal,
-        &prepared.scrubber,
-        &mut shell,
-        &request,
-    )
-    .map_err(|error| error.to_string())?;
+    let ran = work::run_command(home, &mut journal, &scrubber, &mut shell, &request)
+        .map_err(|error| error.to_string())?;
     orbist_trace::event!("command.ran", "task": task, "succeeded": ran.succeeded);
     Ok(ran)
 }
 
-/// Starts a granted task command in the background under the load gate and
-/// the pre and post hooks in `<data>/hooks`, one heavy job at a time. A busy
-/// or memory-starved machine holds the command before it starts; a `pre` hook
-/// that exits non-zero vetoes it. Read progress with [`heavy_status`] and end
-/// it with [`stop_heavy_job`].
-pub fn run_heavy_command(
+pub fn export_history(home: &Coordinator) -> Result<Export, String> {
+    let records = home
+        .records(Scope::Engine)
+        .map_err(|error| error.to_string())?;
+    let scrubber =
+        execution::Scrubber::new(std::iter::empty()).map_err(|error| error.to_string())?;
+    let exported = work::history_export(Export { schema: 1, records }, &scrubber);
+    orbist_trace::event!("history.exported", "records": exported.records.len());
+    Ok(exported)
+}
+
+/// The job scope heavy jobs are registered under for cleanup.
+pub const HEAVY_SCOPE: &str = "heavy";
+const SETTINGS_FILE: &str = "settings.redb";
+const SETTINGS_DIR: &str = "settings";
+
+/// Drops the registered heavy jobs whose process has ended.
+fn reap_heavy_jobs(home: &mut Coordinator) -> Result<(), String> {
+    orbist_trace::skip!("Bookkeeping; start and status requests record outcomes");
+    let ended: Vec<u32> = super::jobs(home)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .filter(|job| job.scope == HEAVY_SCOPE && super::HostProcesses.identity(job.pid).is_none())
+        .map(|job| job.pid)
+        .collect();
+    for pid in ended {
+        super::remove_job(home, HEAVY_SCOPE, pid).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// Starts an allowlisted heavy command in the background, one at a time,
+/// through the same allowlist, hooks, load report and command limits as
+/// [`work::run_heavy_command`]. A machine over the load limit holds the job
+/// first (`the machine is busy`). The running process is registered under
+/// [`HEAVY_SCOPE`] so `CheckProcess` can find it after a crash. Read progress
+/// with [`heavy_status`] and end it with [`stop_heavy_job`].
+pub fn start_heavy_command(
     home: &mut Coordinator,
     data: &Path,
     task: &str,
@@ -141,67 +135,59 @@ pub fn run_heavy_command(
         orbist_trace::event!("heavy.refused", "reason": "running");
         return Err("a heavy job is already running".to_owned());
     }
-    let mut probe = work::SystemLoad;
-    if let Err(busy) = work::admit(work::LoadProbe::sample(&mut probe), work::Limits::default()) {
-        orbist_trace::event!("heavy.held", "task": task, "reason": busy.to_string());
+    let load = work::LoadProbe::sample(&mut work::HostLoadProbe);
+    if let Err(busy) = work::admit(load, work::Limits::default()) {
+        orbist_trace::event!("heavy.held", "task": task, "cpu_percent": load.cpu_percent);
         return Err(busy.to_string());
     }
-    let mut prepared = prepare(home, data, task, command)?;
-    let peer = home.identity().clone();
-    let request = execution::Request {
-        effect: &prepared.step,
-        operation: &prepared.operation,
-        peer: &peer,
-        now: home.now().0,
+    reap_heavy_jobs(home)?;
+    let mut journal =
+        Store::open(&data.join("heavy-journal.redb")).map_err(|error| error.to_string())?;
+    let config = work::heavy_config(home).map_err(|error| error.to_string())?;
+    let effect = format!("heavy-{task}-{}", home.now().0);
+    let mut hooks = work::BeforeOnly(work::ShellHooks {
+        directory: data,
+        pre: config.pre_hook,
+        post: None,
+    });
+    let mut shell = work::DetachedShell::new(data, config.post_hook);
+    let job = work::HeavyJob {
+        task,
+        command,
+        effect: &effect,
     };
-    let mut jobs = Store::open(&data.join(JOBS_FILE)).map_err(|error| error.to_string())?;
-    let mut shell = work::DetachedShell {
-        directory: &prepared.directory,
-        journal: &mut jobs,
-        scope: JOB_SCOPE,
-        started: None,
-    };
-    let mut hooks = work::BeforeOnly(work::CommandHooks::new(data.join(HOOKS_DIR)));
-    let report = work::run_heavy(
-        home,
-        &mut prepared.journal,
-        &mut hooks,
-        &mut probe,
-        &prepared.scrubber,
-        &mut shell,
-        &request,
-    )
-    .map_err(|error| error.to_string())?;
-    let started = shell.started.take();
-    drop(shell);
-    drop(jobs);
-    if let Some(started) = started {
-        work::watch_heavy(
-            started,
-            data.join(JOBS_FILE),
-            data.join(HOOKS_DIR),
-            command.to_owned(),
-        );
+    let report = work::run_heavy_command_with(home, &mut journal, &job, &mut hooks, &mut shell)
+        .map_err(|error| error.to_string())?;
+    if let Some(pid) = shell.pid()
+        && let Some(identity) = super::HostProcesses.identity(pid)
+    {
+        let registered = Job {
+            pid,
+            identity,
+            scope: HEAVY_SCOPE.to_owned(),
+        };
+        orbist_fleet::register_job(&mut super::Journal(home), &registered)
+            .map_err(|error| error.to_string())?;
     }
-    orbist_trace::event!("heavy.ran", "task": task, "started": report.ran.is_some(),
-        "hook_failed": report.hook_failure.is_some(), "cpu_percent": report.load.cpu_percent);
+    orbist_trace::event!("heavy.started", "task": task, "started": report.ran.is_some(),
+        "hook_failed": report.hook_failure.is_some());
     Ok(report)
 }
 
 /// The heavy gate and job state of this computer: whether a new job would be
 /// held and why, the running job and how the last one ended.
-#[must_use]
-pub fn heavy_status() -> serde_json::Value {
+pub fn heavy_status(home: &mut Coordinator) -> Result<serde_json::Value, String> {
     orbist_trace::skip!("Read-only poll of the heavy gate");
+    if !work::heavy_running() {
+        reap_heavy_jobs(home)?;
+    }
     let limits = work::Limits::default();
-    let state = work::heavy_state(work::LoadProbe::sample(&mut work::SystemLoad), limits);
-    serde_json::json!({
+    let state = work::heavy_state(work::LoadProbe::sample(&mut work::HostLoadProbe), limits);
+    Ok(serde_json::json!({
         "busy": state.busy.is_some(),
         "reason": state.busy.map(|busy| busy.to_string()),
         "cpu_percent": state.load.cpu_percent,
-        "free_mib": state.load.ram_mib,
         "max_cpu_percent": limits.max_cpu_percent,
-        "min_free_mib": limits.min_free_mib,
         "running": state.running.map(|running| serde_json::json!({
             "command": running.command,
             "pid": running.pid,
@@ -213,10 +199,10 @@ pub fn heavy_status() -> serde_json::Value {
             "output": last.output,
             "hook_failure": last.hook_failure,
         })),
-    })
+    }))
 }
 
-/// Stops the running heavy job's process group.
+/// Stops the running heavy job and its process group.
 pub fn stop_heavy_job() -> Result<(), String> {
     if work::stop_heavy() {
         Ok(())
@@ -225,22 +211,15 @@ pub fn stop_heavy_job() -> Result<(), String> {
     }
 }
 
-/// Stops the process groups Orbist registered for `scope` that are still the
-/// recorded process. Task commands register under [`JOB_SCOPE`].
-pub fn cleanup_task_jobs(data: &Path, scope: &str) -> Result<orbist_fleet::Cleanup, String> {
-    let mut jobs = Store::open(&data.join(JOBS_FILE)).map_err(|error| error.to_string())?;
-    let cleanup = orbist_fleet::cleanup_jobs(&mut jobs, &mut work::SystemProcesses, scope)
-        .map_err(|error| error.to_string())?;
-    orbist_trace::event!("jobs.cleaned", "scope": scope,
-        "terminated": cleanup.terminated.len(), "unresolved": cleanup.unresolved.len());
-    Ok(cleanup)
-}
-
-/// Applies one setting to this computer through [`orbist_fleet::apply_setting`]
-/// with the production [`orbist_fleet::FileInstaller`], and returns the
-/// verified receipt. `revision` must rise for a changed value; a repeat of a
-/// recorded revision returns the recorded receipt. This is the entry point the
-/// per-device settings picker calls.
+/// Applies one named setting to this computer through
+/// [`orbist_fleet::apply_setting`] with the production
+/// [`orbist_fleet::FileInstaller`] and returns the verified receipt.
+///
+/// `revision` must rise for a changed value; repeating a recorded revision
+/// returns the recorded receipt without writing. Names may hold ASCII letters,
+/// digits, `-`, `_` and interior dots; any other name is refused. Receipts
+/// live in `settings.redb` and values in the `settings` folder of `data`. The
+/// per-device settings picker calls this.
 pub fn apply_device_setting(
     data: &Path,
     name: &str,
@@ -271,15 +250,4 @@ pub fn applied_device_settings(data: &Path) -> Result<Vec<Applied>, String> {
     orbist_trace::skip!("Read-only listing");
     let journal = Store::open(&data.join(SETTINGS_FILE)).map_err(|error| error.to_string())?;
     orbist_fleet::applied_settings(&journal).map_err(|error| error.to_string())
-}
-
-pub fn export_history(home: &Coordinator) -> Result<Export, String> {
-    let records = home
-        .records(Scope::Engine)
-        .map_err(|error| error.to_string())?;
-    let scrubber =
-        execution::Scrubber::new(std::iter::empty()).map_err(|error| error.to_string())?;
-    let exported = work::history_export(Export { schema: 1, records }, &scrubber);
-    orbist_trace::event!("history.exported", "records": exported.records.len());
-    Ok(exported)
 }

@@ -23,6 +23,13 @@ fn devices_run_and_stop_a_heavy_job_through_the_real_service(cx: &mut TestAppCon
     show_settings(&shell, cx, SettingsTab::Devices);
     cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2600.0)));
 
+    served.seed(|coordinator| {
+        let config = orbist_engine::work::HeavyConfig {
+            allowlist: vec!["sleep 30".to_owned()],
+            ..Default::default()
+        };
+        orbist_engine::work::set_heavy_config(coordinator, &config).expect("a saved allowlist");
+    });
     let gate = served.heavy_gate().expect("a local heavy gate");
     assert!(gate.load.contains("% CPU"), "{}", gate.load);
     assert_seen(cx, &["Run heavy job"]);

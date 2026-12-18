@@ -395,9 +395,84 @@ fn data_management_local_requests_roundtrip() -> serde_json::Result<()> {
             scopes: vec!["engine".into()],
             confirm_scopes: vec!["engine".into()],
         },
+        LocalRequest::CheckProcess {
+            pid: 1,
+            scope: "task-1".into(),
+        },
+        LocalRequest::SetHeavyConfig {
+            allowlist: vec!["cargo test".into()],
+            pre_hook: Some("true".into()),
+            post_hook: None,
+        },
+        LocalRequest::RunHeavy {
+            task: "heavy".into(),
+            command: "cargo test".into(),
+            effect: Some("e1".into()),
+        },
+        LocalRequest::ServiceReport,
+        LocalRequest::RunServiceAction {
+            action: "restart_fsevents".into(),
+            confirmed: true,
+        },
     ] {
         let encoded = serde_json::to_string(&request)?;
         assert_eq!(serde_json::from_str::<LocalRequest>(&encoded)?, request);
     }
+    Ok(())
+}
+
+#[test]
+fn task_board_fields_default_for_older_peers_and_roundtrip() -> serde_json::Result<()> {
+    use orbist_protocol::{CrewStatus, CrewView, PlanStepState, PlanStepView, RunView};
+
+    let legacy_crew: CrewView = serde_json::from_value(json!({
+        "task": "t1",
+        "title": "Legacy task",
+        "status": "queued",
+        "note": ""
+    }))?;
+    assert_eq!(legacy_crew.status, CrewStatus::Queued);
+    assert_eq!(legacy_crew.dependencies, Vec::<String>::new());
+    assert!(!legacy_crew.ready);
+    assert_eq!(legacy_crew.tags, Vec::<String>::new());
+    assert!(!legacy_crew.backlogged);
+    assert_eq!(legacy_crew.steps, Vec::<PlanStepView>::new());
+    assert_eq!(legacy_crew.copy_path, None);
+
+    let legacy_run: RunView = serde_json::from_value(json!({
+        "task": "t1",
+        "status": "working",
+        "detail": "",
+        "account": "a1",
+        "provider": "claude",
+        "started": 1,
+        "ended": 0,
+        "tools": 8,
+        "tool_limit": 8,
+        "tools_held": false
+    }))?;
+    assert_eq!(legacy_run.directory, None);
+
+    let rich = CrewView {
+        review: None,
+        task: "t4".into(),
+        title: "Join release".into(),
+        status: CrewStatus::Blocked,
+        note: "Waiting on t2, t3".into(),
+        dependencies: vec!["t2".into(), "t3".into()],
+        ready: false,
+        tags: vec!["release".into()],
+        backlogged: true,
+        steps: vec![PlanStepView {
+            id: "t4".into(),
+            title: "Ship release".into(),
+            state: PlanStepState::Waiting,
+            parents: vec!["t2".into(), "t3".into()],
+            tags: vec!["release".into()],
+        }],
+        copy_path: Some("/tmp/copies/t4".into()),
+    };
+    let encoded = serde_json::to_string(&rich)?;
+    assert_eq!(serde_json::from_str::<CrewView>(&encoded)?, rich);
     Ok(())
 }

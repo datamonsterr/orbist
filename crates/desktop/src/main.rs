@@ -52,6 +52,8 @@ fn tray() -> anyhow::Result<TrayIcon> {
 const USAGE: &str = "Usage: orbist [--debug] [--headless [ARGS...]] | --version | --snapshot <state> <output.png> <width> <height> | --help
 
 Options:
+  clean [--yes] [--dry-run]      Reset local Orbist data
+  uninstall [--yes] [--dry-run]  Reset and remove this installation
   --debug      Write a local debug trace
   --headless   Run without the window as a coordinator, worker or other node
                (run `orbist --headless --help` for the subcommands)

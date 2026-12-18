@@ -2,17 +2,19 @@
 //! free to report its state and stop it.
 
 use std::{
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::{Mutex, MutexGuard, PoisonError},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, channel},
+    },
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
-use orbist_fleet::{Durable, Identity, Job, Processes, forget_job, register_job};
-use orbist_store::Store;
-
-use super::{Busy, CommandHooks, Limits, Load, Ran, Shell, SystemProcesses, admit};
+use super::{
+    Busy, CommandLimits, Limits, Load, Observer, Ran, Shell, ShellHooks, admit, run_observed,
+};
 use crate::execution::{Hook, Scrubber};
 
 const OUTPUT_LIMIT: usize = 8192;
@@ -20,7 +22,7 @@ const OUTPUT_LIMIT: usize = 8192;
 /// The heavy job that is running now.
 #[derive(Debug, Clone)]
 pub struct Running {
-    pub pid: u32,
+    pub pid: Option<u32>,
     pub command: String,
     pub started: Instant,
 }
@@ -35,14 +37,14 @@ pub struct Finished {
 }
 
 struct Slot {
-    running: Option<(Running, Option<Identity>)>,
-    stopping: bool,
+    running: Option<Running>,
+    stop: Option<Arc<AtomicBool>>,
     last: Option<Finished>,
 }
 
 static SLOT: Mutex<Slot> = Mutex::new(Slot {
     running: None,
-    stopping: false,
+    stop: None,
     last: None,
 });
 
@@ -74,32 +76,25 @@ pub fn heavy_state(load: Load, limits: Limits) -> HeavyState {
     HeavyState {
         load,
         busy: admit(load, limits).err(),
-        running: slot.running.as_ref().map(|(running, _)| running.clone()),
+        running: slot.running.clone(),
         last: slot.last.clone(),
     }
 }
 
-/// Stops the running heavy job's process group when the process is still the
-/// one Orbist started. Returns whether a stop signal was sent.
+/// Ends the running heavy job and its process group. Returns whether a job
+/// was running.
+#[must_use]
 pub fn stop_heavy() -> bool {
-    let mut slot = slot();
-    let Some((running, identity)) = slot.running.clone() else {
-        orbist_trace::event!("heavy.stop_idle");
-        return false;
-    };
-    let mut table = SystemProcesses;
-    if identity.is_some() && table.identity(running.pid) != identity {
-        orbist_trace::event!("heavy.stop_unresolved");
-        return false;
+    let slot = slot();
+    let running = slot.running.is_some();
+    if let Some(stop) = &slot.stop {
+        stop.store(true, Ordering::Relaxed);
     }
-    let sent = table.terminate(running.pid);
-    slot.stopping |= sent;
-    orbist_trace::event!("heavy.stop_sent", "sent": sent);
-    sent
+    orbist_trace::event!("heavy.stop", "running": running);
+    running
 }
 
-/// Runs only the `before` hook; the background watcher runs `after` when the
-/// job ends.
+/// Runs only the `before` hook; the background job runs `after` when it ends.
 pub struct BeforeOnly<H>(pub H);
 
 impl<H: Hook> Hook for BeforeOnly<H> {
@@ -109,81 +104,38 @@ impl<H: Hook> Hook for BeforeOnly<H> {
     }
 
     fn after(&mut self, _operation: &str, _result: &str) -> Result<(), String> {
-        orbist_trace::skip!("The background watcher runs the post hook");
+        orbist_trace::skip!("The background job runs the post hook");
         Ok(())
     }
 }
 
-/// A started heavy job waiting to be watched.
-pub struct Started {
-    child: Child,
-    job: Option<Job>,
+/// A [`Shell`] that starts the command on a thread under the usual command
+/// limits and returns at once. The thread runs the `post` hook and records how
+/// the job ended. Read [`DetachedShell::pid`] afterwards to register the job.
+pub struct DetachedShell<'a> {
+    pub directory: &'a Path,
+    pub post: Option<String>,
+    started: Option<Receiver<u32>>,
 }
 
-/// A [`Shell`] that starts the command as its own process group, journals it
-/// and returns at once. Hand [`Started`] to [`watch_heavy`].
-pub struct DetachedShell<'a, J: Durable> {
-    pub directory: &'a std::path::Path,
-    pub journal: &'a mut J,
-    pub scope: &'a str,
-    pub started: Option<Started>,
-}
+impl<'a> DetachedShell<'a> {
+    #[must_use]
+    pub fn new(directory: &'a Path, post: Option<String>) -> Self {
+        orbist_trace::skip!("Constructor");
+        Self {
+            directory,
+            post,
+            started: None,
+        }
+    }
 
-impl<J: Durable> Shell for DetachedShell<'_, J> {
-    fn run(&mut self, command: &str) -> Ran {
-        if heavy_running() {
-            return Ran {
-                succeeded: false,
-                output: "a heavy job is already running".to_owned(),
-            };
-        }
-        let (program, flag) = if cfg!(windows) {
-            ("cmd", "/C")
-        } else {
-            ("sh", "-c")
-        };
-        let mut process = Command::new(program);
-        process
-            .args([flag, command])
-            .current_dir(self.directory)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut process, 0);
-        let child = match process.spawn() {
-            Ok(child) => child,
-            Err(error) => {
-                orbist_trace::event!("heavy.spawn_failed");
-                return Ran {
-                    succeeded: false,
-                    output: error.to_string(),
-                };
-            }
-        };
-        let identity = SystemProcesses.identity(child.id());
-        let job = identity.clone().map(|identity| Job {
-            pid: child.id(),
-            identity,
-            scope: self.scope.to_owned(),
-        });
-        if let Some(job) = &job {
-            let journaled = register_job(self.journal, job).is_ok();
-            orbist_trace::event!("heavy.started", "pid": child.id(), "journaled": journaled);
-        }
-        slot().running = Some((
-            Running {
-                pid: child.id(),
-                command: command.to_owned(),
-                started: Instant::now(),
-            },
-            identity,
-        ));
-        self.started = Some(Started { child, job });
-        Ran {
-            succeeded: true,
-            output: "started in the background".to_owned(),
-        }
+    /// The started job's process id, once the command has launched.
+    pub fn pid(&mut self) -> Option<u32> {
+        orbist_trace::skip!("Waits briefly for the launch; the heavy request records the start");
+        self.started
+            .take()?
+            .recv_timeout(Duration::from_secs(2))
+            .ok()
     }
 }
 
@@ -196,46 +148,84 @@ fn tail(text: &str) -> String {
     text[start..].to_owned()
 }
 
-/// Waits for the job on a thread, drops its job record, runs the `post` hook
-/// and records how it ended. `jobs` is the job journal file and `hooks` the
-/// hooks directory.
-pub fn watch_heavy(started: Started, jobs: PathBuf, hooks: PathBuf, command: String) {
-    thread::spawn(move || {
-        let Started { child, job } = started;
-        let (succeeded, text) = match child.wait_with_output() {
-            Ok(done) => (
-                done.status.success(),
-                format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&done.stdout),
-                    String::from_utf8_lossy(&done.stderr)
-                ),
-            ),
-            Err(error) => (false, error.to_string()),
-        };
-        if let (Some(job), Ok(mut journal)) = (&job, Store::open(&jobs)) {
-            forget_job(&mut journal, job).ok();
-        }
-        let hook_failure = CommandHooks::new(hooks).after(&command, &text).err();
-        let mask = |text: &str| match Scrubber::new(std::iter::empty()) {
-            Ok(scrubber) => scrubber
+fn mask(text: &str) -> String {
+    orbist_trace::skip!("Pure redaction helper");
+    Scrubber::new(std::iter::empty()).map_or_else(
+        |_| String::new(),
+        |scrubber| {
+            scrubber
                 .text(&tail(text))
                 .value()
                 .as_str()
                 .unwrap_or_default()
-                .to_owned(),
-            Err(_) => String::new(),
-        };
-        let mut slot = slot();
-        let stopped = slot.stopping;
-        orbist_trace::event!("heavy.finished", "succeeded": succeeded, "stopped": stopped);
-        slot.last = Some(Finished {
-            succeeded,
-            stopped,
-            output: mask(&text),
-            hook_failure: hook_failure.map(|failure| mask(&failure)),
-        });
-        slot.running = None;
-        slot.stopping = false;
+                .to_owned()
+        },
+    )
+}
+
+fn finish(directory: &Path, command: &str, ran: &Ran, post: Option<String>, stop: &AtomicBool) {
+    orbist_trace::skip!("Records the finished job; the event follows below");
+    let mut hooks = ShellHooks {
+        directory,
+        pre: None,
+        post,
+    };
+    let hook_failure = hooks.after(command, &ran.output).err();
+    let stopped = stop.load(Ordering::Relaxed);
+    orbist_trace::event!("heavy.finished", "succeeded": ran.succeeded, "stopped": stopped);
+    let mut slot = slot();
+    slot.last = Some(Finished {
+        succeeded: ran.succeeded,
+        stopped,
+        output: mask(&ran.output),
+        hook_failure: hook_failure.map(|failure| mask(&failure)),
     });
+    slot.running = None;
+    slot.stop = None;
+}
+
+impl Shell for DetachedShell<'_> {
+    fn run(&mut self, command: &str, limits: CommandLimits) -> Ran {
+        orbist_trace::skip!("The thread records the finished job");
+        if heavy_running() {
+            return Ran {
+                succeeded: false,
+                output: "a heavy job is already running".to_owned(),
+            };
+        }
+        let (sender, receiver) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        {
+            let mut slot = slot();
+            slot.running = Some(Running {
+                pid: None,
+                command: command.to_owned(),
+                started: Instant::now(),
+            });
+            slot.stop = Some(Arc::clone(&stop));
+        }
+        let observer = Observer {
+            started: Box::new(move |pid| {
+                if let Some(running) = slot().running.as_mut() {
+                    running.pid = Some(pid);
+                }
+                sender.send(pid).ok();
+            }),
+            stop: Arc::clone(&stop),
+        };
+        let (directory, command, post): (PathBuf, String, Option<String>) = (
+            self.directory.to_owned(),
+            command.to_owned(),
+            self.post.take(),
+        );
+        thread::spawn(move || {
+            let ran = run_observed(&directory, &command, limits, Some(&observer));
+            finish(&directory, &command, &ran, post, &stop);
+        });
+        self.started = Some(receiver);
+        Ran {
+            succeeded: true,
+            output: "started in the background".to_owned(),
+        }
+    }
 }

@@ -112,10 +112,16 @@ fn resting(crew: &Crewmate, zone: Zone, index: usize) -> Placement {
 
 #[must_use]
 pub fn orbit(crew: &[Crewmate], elapsed: f32) -> Vec<Placement> {
+    orbist_trace::skip!("Pure orbit layout geometry computed per frame");
     let drift = elapsed / ORBIT_SECONDS;
     let on_ring = crew
         .iter()
-        .filter(|mate| matches!(mate.state, CrewState::Queued | CrewState::Working))
+        .filter(|mate| {
+            matches!(
+                mate.state,
+                CrewState::Queued | CrewState::Blocked | CrewState::Working
+            )
+        })
         .count();
     let spacing = 1.0 / f32::from(u16::try_from(on_ring.max(1)).unwrap_or(1));
     let mut ring = 0;
@@ -132,7 +138,7 @@ pub fn orbit(crew: &[Crewmate], elapsed: f32) -> Vec<Placement> {
             CrewState::Asking => resting(mate, Zone::TowardInput, take(&mut asking)),
             CrewState::Failed => resting(mate, Zone::Below, take(&mut failed)),
             CrewState::Landed => resting(mate, Zone::Shelf, take(&mut landed)),
-            CrewState::Queued | CrewState::Working => {
+            CrewState::Queued | CrewState::Blocked | CrewState::Working => {
                 let distance = FIRST_DISTANCE + drift + offset(take(&mut ring), spacing);
                 let (x, y) = point_at(angle_at_distance(distance));
                 let (scale, opacity) = depth(distance);

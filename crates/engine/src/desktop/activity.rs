@@ -1,5 +1,5 @@
 use orbist_domain::projects::NavigationTarget;
-use orbist_fleet::{Coordinator, Job, MemberStatus, ReplicaError};
+use orbist_fleet::{Cleanup, Coordinator, Identity, Job, MemberStatus, Processes, ReplicaError};
 use orbist_protocol::NodeKey;
 use orbist_store::Scope;
 use serde::Deserialize;
@@ -46,6 +46,136 @@ pub fn jobs(home: &Coordinator) -> Result<Vec<Job>, ReplicaError> {
 pub fn remove_job(home: &mut Coordinator, scope: &str, pid: u32) -> Result<(), ReplicaError> {
     home.commit_with(None, &[journal::delete(format!("job/{scope}/{pid}"))])
         .map_err(|_| ReplicaError::Unreplicated)
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HostProcesses;
+
+#[cfg(target_os = "linux")]
+fn linux_process_identity(pid: u32) -> Option<Identity> {
+    orbist_trace::skip!("Reads /proc metadata for a registered process ID");
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let close = stat.rfind(')')?;
+    let started = stat
+        .get(close + 1..)?
+        .split_whitespace()
+        .nth(19)?
+        .parse::<u64>()
+        .ok()?;
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline"))
+        .ok()
+        .map_or_default(|bytes| {
+            bytes
+                .split(|byte| *byte == 0)
+                .filter(|part| !part.is_empty())
+                .map(|part| String::from_utf8_lossy(part).into_owned())
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+    let command = if cmdline.is_empty() {
+        let open = stat.find('(')?;
+        stat.get(open + 1..close)?.to_owned()
+    } else {
+        cmdline
+    };
+    Some(Identity { started, command })
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn unix_process_identity(pid: u32) -> Option<Identity> {
+    use sha2::{Digest, Sha256};
+
+    orbist_trace::skip!("Reads ps metadata for a registered process ID");
+    let pid_text = pid.to_string();
+    let started_out = std::process::Command::new("ps")
+        .args(["-p", &pid_text, "-o", "lstart="])
+        .output()
+        .ok()?;
+    if !started_out.status.success() {
+        return None;
+    }
+    let started_raw = String::from_utf8_lossy(&started_out.stdout);
+    let started_trimmed = started_raw.trim();
+    if started_trimmed.is_empty() {
+        return None;
+    }
+    let command_out = std::process::Command::new("ps")
+        .args(["-p", &pid_text, "-o", "command="])
+        .output()
+        .ok()?;
+    if !command_out.status.success() {
+        return None;
+    }
+    let command = String::from_utf8_lossy(&command_out.stdout)
+        .trim()
+        .to_owned();
+    if command.is_empty() {
+        return None;
+    }
+    let digest = Sha256::digest(started_trimmed.as_bytes());
+    let mut head = [0_u8; 8];
+    head.copy_from_slice(&digest[..8]);
+    Some(Identity {
+        started: u64::from_le_bytes(head),
+        command,
+    })
+}
+
+impl Processes for HostProcesses {
+    fn identity(&self, pid: u32) -> Option<Identity> {
+        orbist_trace::skip!("Queries host process identity before scoped cleanup");
+        #[cfg(target_os = "linux")]
+        {
+            linux_process_identity(pid)
+        }
+        #[cfg(all(unix, not(target_os = "linux")))]
+        {
+            unix_process_identity(pid)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = pid;
+            None
+        }
+    }
+
+    fn terminate(&mut self, pid: u32) -> bool {
+        orbist_trace::skip!("Sends termination signal to a verified registered process");
+        #[cfg(unix)]
+        {
+            // A job Orbist started leads its own process group: end the whole
+            // group, and fall back to the process when it is no leader.
+            let signal = |target: String| {
+                std::process::Command::new("kill")
+                    .args(["-TERM", "--", &target])
+                    .status()
+                    .is_ok_and(|status| status.success())
+            };
+            signal(format!("-{pid}")) || signal(pid.to_string())
+        }
+        #[cfg(windows)]
+        {
+            std::process::Command::new("taskkill")
+                .args(["/PID", &pid.to_string()])
+                .status()
+                .is_ok_and(|status| status.success())
+        }
+    }
+}
+
+pub fn check_jobs(
+    home: &mut Coordinator,
+    scope: &str,
+    pid: u32,
+    processes: &mut impl Processes,
+) -> Result<Cleanup, ReplicaError> {
+    let cleanup = orbist_fleet::cleanup_matching(&mut Journal(home), processes, scope, Some(pid))?;
+    orbist_trace::event!(
+        "jobs.check",
+        "terminated": cleanup.terminated.len(),
+        "unresolved": cleanup.unresolved.len(),
+    );
+    Ok(cleanup)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,12 +281,15 @@ pub struct Trace {
     pub routed: Option<Routed>,
     pub evidence: Vec<String>,
     pub tokens: u64,
+    pub duration_ms: u64,
     pub finished: bool,
 }
 
 pub fn traces(home: &mut Coordinator) -> Result<Vec<Trace>, ReplicaError> {
+    orbist_trace::skip!("Read-only aggregation of task traces for the Observe view");
     let spent = spends(home)?;
     let finished = work::finished_tasks(home)?;
+    let runs = super::runs(home)?;
     let mut targets = vec![NavigationTarget::Global];
     targets.extend(
         projects(home)?
@@ -174,7 +307,33 @@ pub fn traces(home: &mut Coordinator) -> Result<Vec<Trace>, ReplicaError> {
                 .map(|spend| spend.cost)
                 .sum();
             let finished = finished.contains(&task.id.0);
-            if routed.is_none() && evidence.is_empty() && tokens == 0 && !finished {
+            let turns = super::turns(home, &task.id.0)?;
+            let turn_ms: u64 = turns
+                .iter()
+                .map(|turn| {
+                    if turn.duration_ms > 0 {
+                        turn.duration_ms
+                    } else {
+                        turn.calls
+                            .iter()
+                            .map(|call| call.duration_ms)
+                            .fold(0_u64, u64::saturating_add)
+                    }
+                })
+                .fold(0_u64, u64::saturating_add);
+            let run_ms = runs
+                .iter()
+                .find(|run| run.task == task.id.0 && run.ended > run.started)
+                .map_or(0, |run| {
+                    run.ended.saturating_sub(run.started).saturating_mul(1000)
+                });
+            let duration_ms = if turn_ms > 0 { turn_ms } else { run_ms };
+            if routed.is_none()
+                && evidence.is_empty()
+                && tokens == 0
+                && !finished
+                && turns.is_empty()
+            {
                 continue;
             }
             traces.push(Trace {
@@ -182,6 +341,7 @@ pub fn traces(home: &mut Coordinator) -> Result<Vec<Trace>, ReplicaError> {
                 routed,
                 evidence,
                 tokens,
+                duration_ms,
                 finished,
             });
         }

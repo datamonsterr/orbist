@@ -29,6 +29,28 @@ pub enum HostError {
     Key,
 }
 
+#[derive(Debug, Error)]
+pub enum FeedError {
+    #[error("update feed URL must use HTTPS")]
+    InsecureUrl,
+    #[error("no {channel} release manifest is published yet (HTTP 404)")]
+    NotFound { channel: &'static str },
+    #[error("the release manifest returned HTTP {0}")]
+    Status(u16),
+    #[error("could not reach the update server: {0}")]
+    Network(String),
+    #[error("invalid release manifest: {0}")]
+    Manifest(String),
+    #[error("the release manifest does not offer a {channel} release")]
+    Ineligible { channel: &'static str },
+    #[error("the release manifest failed contract validation")]
+    Contract,
+    #[error("the release manifest signature could not be fetched: {0}")]
+    MissingSignature(String),
+    #[error("the release manifest signature is invalid")]
+    InvalidSignature,
+}
+
 pub struct ReleaseHost {
     program: PathBuf,
     key: Option<PublicKey>,
@@ -133,17 +155,32 @@ impl ReleaseHost {
         self.probe = arguments.iter().map(ToString::to_string).collect();
     }
 
-    fn get(&self, url: &str, limit: u64) -> Option<Vec<u8>> {
+    fn get_checked(
+        &self,
+        url: &str,
+        limit: u64,
+        channel: &'static str,
+    ) -> Result<Vec<u8>, FeedError> {
+        orbist_trace::skip!("Fetches update bytes without recording feed URLs");
         if !(url.starts_with("https://") || local(url)) {
-            return None;
+            return Err(FeedError::InsecureUrl);
         }
-        let mut response = self.agent.get(url).call().ok()?;
+        let mut response = self.agent.get(url).call().map_err(|error| match error {
+            ureq::Error::StatusCode(404) => FeedError::NotFound { channel },
+            ureq::Error::StatusCode(code) => FeedError::Status(code),
+            other => FeedError::Network(other.to_string()),
+        })?;
         response
             .body_mut()
             .with_config()
             .limit(limit)
             .read_to_vec()
-            .ok()
+            .map_err(|error| FeedError::Network(error.to_string()))
+    }
+
+    fn get(&self, url: &str, limit: u64) -> Option<Vec<u8>> {
+        orbist_trace::skip!("Delegates to get_checked without tracing feed URLs");
+        self.get_checked(url, limit, "").ok()
     }
 
     fn signature(&self, url: &str) -> Option<String> {
@@ -158,40 +195,93 @@ impl ReleaseHost {
         Some(manifest)
     }
 
+    fn fetch_one(
+        &self,
+        url: &str,
+        channel: ReleaseChannel,
+        feed_channel: &'static str,
+    ) -> Result<(semver::Version, (String, String)), FeedError> {
+        orbist_trace::skip!("Fetches and validates one manifest feed without tracing payloads");
+        let bytes = self.get_checked(url, METADATA_LIMIT, feed_channel)?;
+        let raw =
+            String::from_utf8(bytes).map_err(|error| FeedError::Manifest(error.to_string()))?;
+        let offered: ReleaseManifest =
+            serde_json::from_str(&raw).map_err(|error| FeedError::Manifest(error.to_string()))?;
+        let version = offered.candidate(channel).ok_or(FeedError::Ineligible {
+            channel: channel.name(),
+        })?;
+        if offered.schema_version != verify::SCHEMA
+            || !offered.release_notes_url.starts_with("https://")
+        {
+            return Err(FeedError::Contract);
+        }
+        let signature = if self.key.is_some() {
+            let signature_bytes = self
+                .get_checked(&format!("{url}{SIGNATURE}"), METADATA_LIMIT, feed_channel)
+                .map_err(|error| FeedError::MissingSignature(error.to_string()))?;
+            let signature = String::from_utf8(signature_bytes)
+                .map_err(|error| FeedError::MissingSignature(error.to_string()))?;
+            if !self.signed(raw.as_bytes(), &signature) {
+                return Err(FeedError::InvalidSignature);
+            }
+            signature
+        } else {
+            String::new()
+        };
+        Ok((version, (raw, signature)))
+    }
+
+    pub fn fetch_channel(
+        &mut self,
+        channel: ReleaseChannel,
+        override_url: Option<&str>,
+    ) -> Result<String, FeedError> {
+        let first = (
+            override_url.map_or_else(|| channel.feed_url(), str::to_owned),
+            channel.name(),
+        );
+        let stable = (override_url.is_none() && channel == ReleaseChannel::Nightly).then(|| {
+            (
+                ReleaseChannel::Stable.feed_url(),
+                ReleaseChannel::Stable.name(),
+            )
+        });
+        let mut best: Option<(semver::Version, (String, String))> = None;
+        let mut first_error = None;
+        for (url, feed_channel) in std::iter::once(first).chain(stable) {
+            match self.fetch_one(&url, channel, feed_channel) {
+                Ok(candidate) => {
+                    if best
+                        .as_ref()
+                        .is_none_or(|current| candidate.0.cmp_precedence(&current.0).is_gt())
+                    {
+                        best = Some(candidate);
+                    }
+                }
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
+        }
+        self.manifest = best.map(|(_, manifest)| manifest);
+        orbist_trace::event!("update.feed", "found": self.manifest.is_some());
+        if let Some((raw, _)) = &self.manifest {
+            return Ok(raw.clone());
+        }
+        Err(first_error.unwrap_or(FeedError::NotFound {
+            channel: channel.name(),
+        }))
+    }
+
     pub fn channel_latest(
         &mut self,
         channel: ReleaseChannel,
         override_url: Option<&str>,
     ) -> Option<String> {
-        let first = override_url.map_or_else(|| channel.feed_url(), str::to_owned);
-        let stable = (override_url.is_none() && channel == ReleaseChannel::Nightly)
-            .then(|| ReleaseChannel::Stable.feed_url());
-        self.manifest = std::iter::once(first)
-            .chain(stable)
-            .filter_map(|url| {
-                let raw = String::from_utf8(self.get(&url, METADATA_LIMIT)?).ok()?;
-                let offered: ReleaseManifest = serde_json::from_str(&raw).ok()?;
-                let version = offered.candidate(channel)?;
-                if offered.schema_version != verify::SCHEMA
-                    || !offered.release_notes_url.starts_with("https://")
-                {
-                    return None;
-                }
-                let signature = if self.key.is_some() {
-                    let signature = self.signature(&url)?;
-                    if !self.signed(raw.as_bytes(), &signature) {
-                        return None;
-                    }
-                    signature
-                } else {
-                    String::new()
-                };
-                Some((version, (raw, signature)))
-            })
-            .max_by(|a, b| a.0.cmp_precedence(&b.0))
-            .map(|(_, manifest)| manifest);
-        orbist_trace::event!("update.feed", "found": self.manifest.is_some());
-        self.manifest.as_ref().map(|(raw, _)| raw.clone())
+        orbist_trace::skip!("fetch_channel records update.feed");
+        self.fetch_channel(channel, override_url).ok()
     }
 
     fn signed(&self, payload: &[u8], signature: &str) -> bool {

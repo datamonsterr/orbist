@@ -15,6 +15,7 @@ mod heavy;
 mod inbox;
 mod intake;
 mod integrations;
+mod media;
 mod memory;
 mod notifications;
 mod outside;
@@ -37,7 +38,7 @@ pub use artifacts::{
     ArtifactError, Installed, Manifest, install_artifact, read_confined, release_artifact,
     share_artifact, snapshot, stage_chunk,
 };
-pub(crate) use automation::all_paused;
+pub use automation::all_paused;
 pub use automation::{
     DeclaredRule, RuleError, approve_rule, effective_rule, pause_all, pause_rule, preview,
     run_history, schedule, tick,
@@ -57,8 +58,9 @@ pub use conversations::{
 };
 pub use copies::{Unprepared, isolate_copy, prepare_copy};
 pub use crew::{
-    CrewError, Outcome, Progress, Report, open_plan, plan, report, resolve_step, review_view,
-    reviews, revise_plan, run_plan,
+    CrewError, Outcome, Progress, Report, TaskPlanInfo, advance_plans_for_task, is_task_backlogged,
+    is_task_blocked, open_plan, plan, report, resolve_step, review_view, reviews, revise_plan,
+    run_plan, set_task_backlog, task_plan_info,
 };
 pub use delivery::{
     DeliveryError, Waiting, delivery_evidence, head, mergeable, propose_head, record_review,
@@ -70,15 +72,14 @@ pub use evidence::{
     record_check, require, resume_point,
 };
 pub use background::{
-    BeforeOnly, DetachedShell, Finished, HeavyState, Running, Started, heavy_running, heavy_state,
-    stop_heavy, watch_heavy,
+    BeforeOnly, DetachedShell, Finished, HeavyState, Running, heavy_running, heavy_state, stop_heavy,
 };
-pub use system::{
-    Busy, CommandHooks, Limits, SystemLoad, SystemProcesses, TrackedShell, admit, parse_cpu_percent,
-    parse_identity,
-};
+pub use system::{Busy, Limits, admit};
 pub use heavy::{
-    HeavyReport, Load, LoadProbe, Platform, ServiceAction, run_heavy, service_actions,
+    HeavyConfig, HeavyJob, HeavyReport, HeavyStatus, HostLoadProbe, Load, LoadProbe, Platform, ServiceAction,
+    ServiceActionError, ServiceReport, ShellHooks, allowlist_matches, execute_host_service_action,
+    heavy_allowlist, heavy_config, last_heavy_status, run_heavy, run_heavy_command, run_heavy_command_with,
+    run_service_action, service_actions, service_report, set_heavy_allowlist, set_heavy_config,
 };
 pub use inbox::{
     SteerError, acknowledge, authorize, generation, inbox, pending, receive, steer, switch_model,
@@ -88,19 +89,29 @@ pub use intake::{
     submit_at, tasks, turns_for_targets,
 };
 pub use integrations::{
-    Health, Integration, IntegrationError, Reachable, configure_integration, enable_action,
-    enable_integration, integration_actions, integration_health, invoke_integration,
+    Configured, Health, Integration, IntegrationError, Reachable, configure_integration,
+    enable_action, enable_integration, integration_actions, integration_health, invoke_integration,
+    set_integration_policy,
 };
-pub use integrations::{IntegrationStatus, integration_statuses, probe_integrations};
+pub use integrations::{
+    IntegrationStatus, integration_statuses, probe_integrations, record_integration_check,
+};
+pub use media::{
+    MediaError, MediaProvider, configure_media_provider, invoke_media_provider,
+    invoke_media_provider_with, media_provider, media_providers, withdraw_media_provider,
+};
 pub use memory::{
-    MemoryError, applicable, copy_runbook, correct_context, enable_runbook, recall, remember,
-    save_runbook, shared_context, teach,
+    BUILT_IN, MemoryError, Runbook, applicable, built_in_runbooks, copy_runbook, correct_context,
+    enable_runbook, recall, remember, save_runbook, shared_context, teach,
 };
 pub use notifications::{
     Link, NoticeState, PublishError, back, choose, compose, follow, notice, notice_state, path,
     publish, settle_notice,
 };
-pub use outside::{OutsideError, OutsideEvent, admit_rule, receive_event, set_intake_rule};
+pub use outside::{
+    InboxEntry, OutsideError, OutsideEvent, admit_rule, outside_inbox, receive_event,
+    receive_webhook, set_intake_rule,
+};
 pub use preferences::{
     Reach, approve_preference, preference_learning, preference_prompt, preferences,
     set_preference_learning, undo_preference,
@@ -117,8 +128,8 @@ pub use registry::{
     registered, removal_scope, remove_project, repository_identity, run_git, select_repository,
 };
 pub use resources::{
-    Entry, Kind, Recalled, Skill, Source, enable_collection, home_instructions, recall_entries,
-    resolve_skills, save_entry,
+    Entry, Kind, ORBIST_CONFIG, Recalled, Skill, Source, enable_collection, home_instructions,
+    recall_entries, resolve_skills, save_entry, skill_bank,
 };
 pub use retention::{close_task, history_export, pin_task, retain_tasks};
 pub use spec::{
@@ -127,9 +138,10 @@ pub use spec::{
 };
 pub use spent::{SpentError, answer_spent, hold_spent, spent_decisions};
 pub use tools::{
-    CommandRecord, LocalShell, Ran, Shell, Stop, ToolError, allow_commands, command_record,
-    run_command, withdraw_commands,
+    CommandLimits, CommandRecord, LocalShell, Observer, Ran, Shell, Stop, ToolError, allow_commands,
+    allow_limited_commands, command_record, run_command, run_observed, withdraw_commands,
 };
+pub(crate) use turns::git;
 pub use turns::{
     Attached, Binding, FollowError, attach, bind_worktree, checkpoint_turn, expire_session,
     finish_turn, follow_worktree, turn_completed,

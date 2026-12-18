@@ -34,7 +34,7 @@ pub const CONSENT_GATE: &str = "consent-gate";
 pub use device::Device;
 pub use durable::{Durable, Replicated};
 pub use installs::{Applied, ApplyError, FileInstaller, Installer, applied_settings, apply_setting};
-pub use jobs::{Cleanup, Identity, Job, Processes, cleanup_jobs, forget_job, register_job};
+pub use jobs::{Cleanup, Identity, Job, Processes, cleanup_jobs, cleanup_matching, register_job};
 pub use movement::{HomeMove, MoveError, MoveStatus, MoveStep, Project, StartupPhase};
 pub use orbist_domain::tasks::AttemptId;
 pub use orders::{

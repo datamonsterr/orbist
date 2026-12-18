@@ -395,7 +395,7 @@ fn the_containment_check_reports_text_outside_its_card() {
         ("card-1".to_owned(), bounds(100.0, 100.0, 760.0, 100.0)),
         ("text:fine".to_owned(), bounds(120.0, 120.0, 300.0, 20.0)),
     ];
-    assert!(escaping(&fine, column).is_empty());
+    assert_eq!(escaping(&fine, column), Vec::<String>::new());
     let mut broken = fine;
     broken.push(("text:long".to_owned(), bounds(120.0, 150.0, 900.0, 20.0)));
     let problems = escaping(&broken, column);

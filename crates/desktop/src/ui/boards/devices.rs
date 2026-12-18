@@ -341,7 +341,13 @@ fn topology(devices: &[Device]) -> AnyElement {
                     .border_color(color)
                     .bg(theme::raised()),
             )
-            .child(div().text_size(size_of(11.5)).child(name.to_owned()))
+            .child(
+                div()
+                    .max_w_full()
+                    .truncate()
+                    .text_size(size_of(11.5))
+                    .child(name.to_owned()),
+            )
     };
     let mut marks = vec![node(tr!("this computer"), CENTER, false, theme::accent())];
     for (device, spot) in &others {

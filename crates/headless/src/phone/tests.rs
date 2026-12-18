@@ -2807,30 +2807,72 @@ fn phone_diagnostic_rechecks_enrollment_after_restart() {
     let log = dir.path().join("diagnostics.jsonl");
     {
         let (home, _service) = crate::service::tests::open(dir.path());
-        assert_eq!(diagnostics::list(&home).unwrap().len(), 2);
+        assert_eq!(diagnostics::list(&home).unwrap().len(), 1);
         assert!(!log.exists());
     }
 
     UsageLog::set_reporting(dir.path(), true).unwrap();
     std::fs::create_dir(&log).unwrap();
     let (mut home, mut service) = crate::service::tests::open(dir.path());
-    assert_eq!(diagnostics::list(&home).unwrap().len(), 2);
+    assert_eq!(diagnostics::list(&home).unwrap().len(), 1);
     std::fs::remove_dir(&log).unwrap();
     service.advance(&mut home);
-    let queued = diagnostics::list(&home).unwrap();
-    assert_eq!(queued.len(), 1);
-    assert_eq!(queued[0].1.pin, phone_b.pin);
-
-    save(
-        &mut home,
-        &make_phone(&phone_b.pin, "new-grant", "Pixel", PhoneSystem::Android),
-    )
-    .unwrap();
-    service.advance(&mut home);
-    assert_eq!(diagnostics::list(&home).unwrap().len(), 1);
+    assert!(diagnostics::list(&home).unwrap().is_empty());
     let sent = std::fs::read_to_string(log).unwrap();
     assert_eq!(sent.lines().count(), 1);
     assert!(sent.contains("iphone"));
     assert!(!sent.contains("android_phone"));
     assert!(!sent.contains("grant-a"));
+}
+
+#[test]
+fn phone_diagnostic_discards_removed_and_repaired_grants() {
+    use super::{Phone, diagnostics, remove, save};
+    use orbist_engine::execution::{Scrubber, disclosure::UsageLog};
+
+    for repair in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut home, _) = crate::service::tests::open(dir.path());
+        let mut phone = Phone {
+            pin: "phone".into(),
+            grant: "old".into(),
+            name: "Pixel".into(),
+            system: PhoneSystem::Android,
+            node: None,
+            push: None,
+            approve_identity: false,
+        };
+        save(&mut home, &phone).unwrap();
+        let event = orbist_protocol::PhoneDiagnostic {
+            name: "ios_launch".into(),
+            device: "iphone".into(),
+            level: None,
+            version: "0.1.0".into(),
+            at: 1_700_000_000_000,
+        };
+        assert!(diagnostics::accept(&mut home, &phone, event).unwrap());
+        remove(&mut home, &phone.pin).unwrap();
+        if repair {
+            phone.grant = "new".into();
+            save(&mut home, &phone).unwrap();
+            UsageLog::set_reporting(dir.path(), true).unwrap();
+        }
+        let outcome = diagnostics::flush(
+            &mut home,
+            &UsageLog::settings(dir.path()),
+            &Scrubber::new(std::iter::empty()).unwrap(),
+            &mut UsageLog(dir.path().to_owned()),
+        )
+        .unwrap();
+        assert_eq!(
+            outcome,
+            diagnostics::FlushOutcome {
+                refused: 1,
+                held: 0,
+                delivered: 0
+            }
+        );
+        assert!(diagnostics::list(&home).unwrap().is_empty());
+        assert!(!dir.path().join("diagnostics.jsonl").exists());
+    }
 }

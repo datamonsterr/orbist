@@ -17,7 +17,9 @@ fn fleet() -> Sim {
 
 fn refusal(result: Result<(), SimError>) -> Refusal {
     match result {
-        Err(SimError::Session(SessionError::Refused(refusal))) => refusal,
+        Err(SimError::Session(SessionError::Refused {
+            reason: refusal, ..
+        })) => refusal,
         other => panic!("expected refusal, got {other:?}"),
     }
 }

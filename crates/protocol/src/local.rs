@@ -1126,12 +1126,61 @@ pub struct ReviewView {
     pub evidence: Option<String>,
 }
 
+pub(crate) mod crew_status {
+    use serde::{Deserialize, Serialize};
+    use serde_json::Value;
+
+    use super::CrewStatus;
+
+    #[derive(Serialize, Deserialize)]
+    struct Wire {
+        status: CrewStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        crew_status: Option<Value>,
+    }
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "Serde passes fields by reference"
+    )]
+    pub fn serialize<S: serde::Serializer>(
+        status: &CrewStatus,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        orbist_trace::skip!("Pure compatibility encoding of a crew status tag");
+        let (wire_status, crew_status) = match status {
+            CrewStatus::Blocked => (CrewStatus::Queued, Some(Value::String("blocked".into()))),
+            other => (*other, None),
+        };
+        Wire {
+            status: wire_status,
+            crew_status,
+        }
+        .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<CrewStatus, D::Error> {
+        orbist_trace::skip!("Pure compatibility decoding of a crew status tag");
+        let wire = Wire::deserialize(deserializer)?;
+        if let Some(value) = wire.crew_status
+            && wire.status == CrewStatus::Queued
+            && matches!(serde_json::from_value(value), Ok(CrewStatus::Blocked))
+        {
+            return Ok(CrewStatus::Blocked);
+        }
+        Ok(wire.status)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CrewView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<ReviewView>,
     pub task: String,
     pub title: String,
+    #[serde(flatten, with = "crew_status")]
     pub status: CrewStatus,
     pub note: String,
     #[serde(default)]
@@ -1243,6 +1292,7 @@ pub struct RunView {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steer_delivered: bool,
     pub task: String,
+    #[serde(flatten, with = "crew_status")]
     pub status: CrewStatus,
     pub detail: String,
     pub account: String,

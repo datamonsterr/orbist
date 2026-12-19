@@ -56,9 +56,10 @@ async fn both_tailnet_paths() -> Result<(), Box<dyn std::error::Error>> {
         }
         assert!(matches!(
             sim.pair("foreign").await,
-            Err(SimError::Session(SessionError::Refused(
-                Refusal::ForeignTailnet
-            )))
+            Err(SimError::Session(SessionError::Refused {
+                reason: Refusal::ForeignTailnet,
+                ..
+            }))
         ));
         assert_eq!(sim.liveness("foreign"), None);
     }
@@ -105,13 +106,17 @@ async fn remove_then_rejoin() -> Result<(), Box<dyn std::error::Error>> {
     sim.heal("home", "phone");
     assert!(matches!(
         sim.sync("phone").await,
-        Err(SimError::Session(SessionError::Refused(Refusal::Revoked)))
+        Err(SimError::Session(SessionError::Refused {
+            reason: Refusal::Revoked,
+            ..
+        }))
     ));
     assert!(matches!(
         sim.enroll("phone", &old).await,
-        Err(SimError::Session(SessionError::Refused(
-            Refusal::CredentialReused
-        )))
+        Err(SimError::Session(SessionError::Refused {
+            reason: Refusal::CredentialReused,
+            ..
+        }))
     ));
     sim.pair("phone").await?;
     assert_eq!(sim.role("phone"), Some(Role::Phone));
@@ -374,9 +379,10 @@ async fn a_matching_name_cannot_spend_an_offer_pinned_to_another_key() -> Result
     sim.restart("home");
     assert!(matches!(
         sim.enroll("box", &wrong).await,
-        Err(SimError::Session(SessionError::Refused(
-            Refusal::OutOfScope
-        )))
+        Err(SimError::Session(SessionError::Refused {
+            reason: Refusal::OutOfScope,
+            ..
+        }))
     ));
     assert_eq!(sim.liveness("box"), None);
     let current = sim.offer_to(

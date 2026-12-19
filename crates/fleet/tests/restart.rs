@@ -98,7 +98,10 @@ async fn consumed_credentials_revocations_and_bindings_survive_restart() {
     );
     assert!(matches!(
         sync(&mut after, &home, &mut lost_device, &lost_transport).await,
-        Err(SessionError::Refused(Refusal::Revoked))
+        Err(SessionError::Refused {
+            reason: Refusal::Revoked,
+            ..
+        })
     ));
 
     let thief_transport = network.bind(identity("thief"), address(4));
@@ -106,7 +109,10 @@ async fn consumed_credentials_revocations_and_bindings_survive_restart() {
     thief.accept_offer(consumed);
     assert!(matches!(
         sync(&mut after, &home, &mut thief, &thief_transport).await,
-        Err(SessionError::Refused(Refusal::CredentialReused))
+        Err(SessionError::Refused {
+            reason: Refusal::CredentialReused,
+            ..
+        })
     ));
     sync(&mut after, &home, &mut box_device, &box_transport)
         .await

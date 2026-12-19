@@ -193,3 +193,29 @@ fn utc(millis: u64) -> String {
         rest % 60
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_version_refusal_detail_in_status_output() {
+        let detail = orbist_protocol::version_skew_detail(15, 16, 16, Some(Role::Worker));
+        let view = StatusView {
+            now_ms: 60_000,
+            members: vec![MemberHealthView {
+                name: "box".to_owned(),
+                role: Role::Worker,
+                health: MemberHealth::Unreachable,
+                last_contact_ms: Some(1_000),
+                last_failure: Some(detail.clone()),
+                last_failure_ms: Some(59_000),
+            }],
+        };
+        let output = render(&view);
+        assert!(output.contains(&detail), "{output}");
+        assert!(output.contains("15"), "{output}");
+        assert!(output.contains("16"), "{output}");
+        assert!(output.contains("update the worker"), "{output}");
+    }
+}

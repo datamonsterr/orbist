@@ -82,7 +82,10 @@ async fn isolate_test_credentials() -> Result<(), Box<dyn std::error::Error>> {
     sim.remove("worker")?;
     assert!(matches!(
         sim.sync("worker").await,
-        Err(SimError::Session(SessionError::Refused(Refusal::Revoked)))
+        Err(SimError::Session(SessionError::Refused {
+            reason: Refusal::Revoked,
+            ..
+        }))
     ));
     assert_eq!(
         sim.history("home", Record::Disclosures)?,
@@ -118,7 +121,10 @@ async fn concurrent_identical_fleets_are_isolated() -> Result<(), Box<dyn std::e
     assert_eq!(left.executions("worker"), 1);
     assert!(matches!(
         right.sync("worker").await,
-        Err(SimError::Session(SessionError::Refused(Refusal::Revoked)))
+        Err(SimError::Session(SessionError::Refused {
+            reason: Refusal::Revoked,
+            ..
+        }))
     ));
     Ok(())
 }

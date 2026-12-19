@@ -153,7 +153,10 @@ async fn revoke_offline_device() -> Result<(), Box<dyn std::error::Error>> {
     sim.heal("home", "worker");
     assert!(matches!(
         sim.sync("worker").await,
-        Err(SimError::Session(SessionError::Refused(Refusal::Revoked)))
+        Err(SimError::Session(SessionError::Refused {
+            reason: Refusal::Revoked,
+            ..
+        }))
     ));
     sim.act("worker", Action::Replay("env"))?;
     assert_eq!(

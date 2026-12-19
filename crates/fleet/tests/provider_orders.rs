@@ -607,7 +607,10 @@ async fn event_policy_stop_sequence_duplicate_terminal_and_legacy_rejection() ->
                 Timestamp(now)
             )
             .await,
-            Err(SessionError::Refused(Refusal::OutOfScope))
+            Err(SessionError::Refused {
+                reason: Refusal::OutOfScope,
+                ..
+            })
         ));
     }
 

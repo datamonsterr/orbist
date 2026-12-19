@@ -32,26 +32,48 @@ async fn compare_major_windows() -> Result<(), Box<dyn std::error::Error>> {
     for (peer, role) in [
         ("phone", Role::Phone),
         ("legacy", Role::Worker),
+        ("newer", Role::Worker),
         ("worker", Role::Worker),
     ] {
         sim.add(peer, role, "team")?;
-        sim.set_version(
-            peer,
-            ProtocolVersion {
-                major: if peer == "worker" { 16 } else { 15 },
-                minor: 0,
-            },
-        )?;
+        let major = match peer {
+            "worker" => 16,
+            "newer" => 17,
+            _ => 15,
+        };
+        sim.set_version(peer, ProtocolVersion { major, minor: 0 })?;
     }
     sim.pair("phone").await?;
+    let legacy_error = sim.pair("legacy").await.unwrap_err();
     assert!(matches!(
-        sim.pair("legacy").await,
-        Err(SimError::Session(SessionError::Refused(
-            Refusal::MajorOutOfWindow
-        )))
+        legacy_error,
+        SimError::Session(SessionError::Refused {
+            reason: Refusal::MajorOutOfWindow,
+            detail: Some(_),
+        })
     ));
+    let legacy_text = legacy_error.to_string();
+    assert!(legacy_text.contains("15"), "{legacy_text}");
+    assert!(legacy_text.contains("16"), "{legacy_text}");
+    assert!(legacy_text.contains("update the worker"), "{legacy_text}");
+    let newer_error = sim.pair("newer").await.unwrap_err();
+    assert!(matches!(
+        newer_error,
+        SimError::Session(SessionError::Refused {
+            reason: Refusal::MajorOutOfWindow,
+            detail: Some(_),
+        })
+    ));
+    let newer_text = newer_error.to_string();
+    assert!(newer_text.contains("17"), "{newer_text}");
+    assert!(newer_text.contains("16"), "{newer_text}");
+    assert!(
+        newer_text.contains("update the coordinator"),
+        "{newer_text}"
+    );
     sim.pair("worker").await?;
     assert_eq!(sim.liveness("legacy"), None);
+    assert_eq!(sim.liveness("newer"), None);
     assert_eq!(sim.liveness("phone"), Some(Liveness::Online));
     sim.assign("worker", &attempt("t", "1"))?;
     sim.sync("worker").await?;
@@ -90,7 +112,10 @@ async fn replay_order_after_restart() -> Result<(), Box<dyn std::error::Error>> 
     sim.reopen_home(&disk.store())?;
     assert!(matches!(
         sim.sync("worker").await,
-        Err(SimError::Session(SessionError::Refused(Refusal::Revoked)))
+        Err(SimError::Session(SessionError::Refused {
+            reason: Refusal::Revoked,
+            ..
+        }))
     ));
     assert!(matches!(
         sim.assign("worker", &work),

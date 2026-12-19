@@ -518,6 +518,7 @@ async fn explain_refusal<S: AsyncWrite + Unpin>(stream: &mut S) {
     orbist_trace::event!("keyed.refusal_sent");
     let Ok(frame) = Envelope::new(Message::Refused {
         reason: Refusal::NotEnrolled,
+        detail: None,
     })
     .encode() else {
         return;

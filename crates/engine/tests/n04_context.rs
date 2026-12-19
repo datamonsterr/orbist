@@ -6,11 +6,12 @@ use std::{fs, path::Path, process::Command};
 
 use orbist_domain::projects::{NavigationTarget, ProjectId, RepositoryId};
 use orbist_engine::work::{
-    Advice, Interaction, Reach, RegistryError, Sources, applicable, approve_preference, correct,
-    dismiss, git_target, instructions, layout, maintenance, note_correction, note_failure,
-    preference_learning, preference_prompt, preferences, private_instructions, record_outcome,
-    register, removal_scope, remove_project, run_git, save_instructions, select_repository,
-    set_maintenance, set_preference_learning, spec_drift, suggestions, undo_preference,
+    Advice, Interaction, Reach, RegistryError, Sources, applicable, apply_drift_scan,
+    approve_preference, correct, dismiss, drifts, git_target, instructions, layout, maintenance,
+    note_correction, note_failure, preference_learning, preference_prompt, preferences,
+    private_instructions, record_outcome, register, removal_scope, remove_project, run_git,
+    save_instructions, scan_drift, select_repository, set_maintenance, set_preference_learning,
+    spec_drift, suggestions, undo_preference,
 };
 use support::{home, scratch};
 
@@ -220,6 +221,177 @@ fn report_spec_drift() {
             ("page_size".to_owned(), "docs/spec.md:3=50".to_owned()),
         ]
     );
+}
+
+fn write_repo_file(repository: &Path, relative: &str, content: &str) {
+    let file = repository.join(relative);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, content).unwrap();
+}
+
+#[test]
+fn auto_discovered_drift_cites_sources() {
+    let path = scratch("drift-discover");
+    let repository = path.join("repository");
+    let mut home = home(&path);
+    let project = ProjectId(1);
+    write_repo_file(
+        &repository,
+        "docs/product.md",
+        "# Product\nhttps://example.com\n- `timeout`: 30s\nretries = 3\nunused_key: 7\n",
+    );
+    write_repo_file(
+        &repository,
+        "src/app.rs",
+        "const timeout = 60s;\nconst retries = 3;\n",
+    );
+    write_repo_file(
+        &repository,
+        "target/generated.rs",
+        "const unused_key = 99;\n",
+    );
+
+    let sources = Sources {
+        spec: "docs/product.md",
+        documentation: "",
+        code: "",
+        tests: "",
+    };
+    let scan = scan_drift(&repository, &sources, &[]).unwrap();
+    assert_eq!(scan.compared, 2);
+    assert_eq!(scan.agreed, ["retries"]);
+    assert_eq!(scan.drifts.len(), 1);
+    assert_eq!(scan.drifts[0].setting, "timeout");
+    let cited: Vec<_> = scan.drifts[0]
+        .readings
+        .iter()
+        .map(|reading| format!("{}={}", reading.location, reading.value))
+        .collect();
+    assert_eq!(cited, ["docs/product.md:3=30s", "src/app.rs:1=60s"]);
+
+    apply_drift_scan(&mut home, project, &scan).unwrap();
+    assert_eq!(drifts(&home, project).unwrap(), scan.drifts);
+}
+
+#[test]
+fn uncomparable_scan_preserves_findings() {
+    let path = scratch("drift-uncomparable");
+    let repository = path.join("repository");
+    let mut home = home(&path);
+    let project = ProjectId(1);
+    write_repo_file(&repository, "docs/product.md", "timeout = 30s\n");
+    write_repo_file(&repository, "src/app.rs", "const timeout = 60s;\n");
+    let sources = Sources {
+        spec: "docs/product.md",
+        documentation: "",
+        code: "",
+        tests: "",
+    };
+    let seeded = scan_drift(&repository, &sources, &[]).unwrap();
+    apply_drift_scan(&mut home, project, &seeded).unwrap();
+
+    let missing_spec = Sources {
+        spec: "docs/missing.md",
+        documentation: "",
+        code: "",
+        tests: "",
+    };
+    assert!(
+        scan_drift(&repository, &missing_spec, &[])
+            .unwrap_err()
+            .contains("specification file not found")
+    );
+
+    let escaped = Sources {
+        spec: "../escape.md",
+        documentation: "",
+        code: "",
+        tests: "",
+    };
+    assert!(
+        scan_drift(&repository, &escaped, &[])
+            .unwrap_err()
+            .contains("specification file not found")
+    );
+
+    write_repo_file(
+        &repository,
+        "docs/product.md",
+        "# Just prose\nNo settings.\n",
+    );
+    assert!(
+        scan_drift(&repository, &sources, &[])
+            .unwrap_err()
+            .contains("no settings found")
+    );
+
+    write_repo_file(&repository, "docs/product.md", "timeout = 30s\n");
+    fs::remove_file(repository.join("src/app.rs")).unwrap();
+    assert!(
+        scan_drift(&repository, &sources, &[])
+            .unwrap_err()
+            .contains("no documentation, code or test files found")
+    );
+
+    write_repo_file(&repository, "src/app.rs", "const unrelated = 1;\n");
+    assert!(
+        scan_drift(&repository, &sources, &[])
+            .unwrap_err()
+            .contains("no comparison files matched settings")
+    );
+
+    assert_eq!(drifts(&home, project).unwrap(), seeded.drifts);
+}
+
+#[test]
+fn partial_scan_and_agreement_clear_only_compared_setting() {
+    let path = scratch("drift-clear");
+    let repository = path.join("repository");
+    let mut home = home(&path);
+    let project = ProjectId(1);
+    write_repo_file(
+        &repository,
+        "docs/product.md",
+        "timeout = 30s\nretries = 3\n",
+    );
+    write_repo_file(
+        &repository,
+        "src/app.rs",
+        "const timeout = 60s;\nconst retries = 5;\n",
+    );
+    let sources = Sources {
+        spec: "docs/product.md",
+        documentation: "",
+        code: "",
+        tests: "",
+    };
+    let initial = scan_drift(&repository, &sources, &[]).unwrap();
+    assert_eq!(initial.drifts.len(), 2);
+    apply_drift_scan(&mut home, project, &initial).unwrap();
+
+    write_repo_file(
+        &repository,
+        "src/app.rs",
+        "const timeout = 60s;\nconst retries = 3;\n",
+    );
+    let partial = scan_drift(&repository, &sources, &["retries"]).unwrap();
+    assert!(partial.drifts.is_empty());
+    assert_eq!(partial.agreed, ["retries"]);
+    apply_drift_scan(&mut home, project, &partial).unwrap();
+    let remaining = drifts(&home, project).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].setting, "timeout");
+
+    write_repo_file(
+        &repository,
+        "src/app.rs",
+        "const timeout = 30s;\nconst retries = 3;\n",
+    );
+    let resolved = scan_drift(&repository, &sources, &[]).unwrap();
+    assert!(resolved.drifts.is_empty());
+    assert_eq!(resolved.agreed, ["timeout", "retries"]);
+    apply_drift_scan(&mut home, project, &resolved).unwrap();
+    assert!(drifts(&home, project).unwrap().is_empty());
 }
 
 #[test]

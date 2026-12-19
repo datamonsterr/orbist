@@ -439,3 +439,89 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
             .any(|node| node.id == "k-notes" && node.missing)
     );
 }
+
+#[test]
+fn drift_check_refuses_uncomparable_and_clears_on_agreement() {
+    let dir = scratch("drift-preserve-api");
+    let bin = agent(
+        &dir,
+        "printf '{\"type\":\"result\",\"is_error\":false,\"session_id\":\"s1\",\"result\":\"ok\",\"usage\":{\"input_tokens\":1,\"output_tokens\":2}}\\n'\n",
+    );
+    let state = dir.join("home");
+    let repo = dir.join("app");
+    fs::create_dir_all(repo.join("docs")).unwrap();
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join("docs/product.md"), "timeout = 30s\n").unwrap();
+    fs::write(repo.join("src/app.rs"), "const timeout = 60s;\n").unwrap();
+
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    assert_eq!(
+        client.call(&LocalRequest::AddProject {
+            folder: repo.to_string_lossy().into_owned(),
+            goal: "Keep timeout aligned".into(),
+        }),
+        LocalReply::Done
+    );
+
+    assert_eq!(
+        client.call(&LocalRequest::CheckDrift {
+            project: 1,
+            spec: "docs/product.md".into(),
+            documentation: String::new(),
+            code: String::new(),
+            tests: String::new(),
+            settings: vec![],
+        }),
+        LocalReply::Done
+    );
+    let drifted = client.view_after(&LocalRequest::View);
+    let card = drifted
+        .cards
+        .iter()
+        .find(|card| card.kind == CardKind::Drift)
+        .unwrap();
+    assert!(card.lead.contains("docs/product.md:1=30s"), "{}", card.lead);
+    assert!(card.lead.contains("src/app.rs:1=60s"), "{}", card.lead);
+
+    fs::remove_file(repo.join("src/app.rs")).unwrap();
+    let refused = client.call(&LocalRequest::CheckDrift {
+        project: 1,
+        spec: "docs/product.md".into(),
+        documentation: String::new(),
+        code: String::new(),
+        tests: String::new(),
+        settings: vec![],
+    });
+    assert!(
+        matches!(refused, LocalReply::Refused { ref reason } if reason.contains("no documentation, code or test files found")),
+        "{refused:?}"
+    );
+    let preserved = client.view_after(&LocalRequest::View);
+    assert!(
+        preserved
+            .cards
+            .iter()
+            .any(|existing| existing.kind == CardKind::Drift && existing.id == card.id)
+    );
+
+    fs::write(repo.join("src/app.rs"), "const timeout = 30s;\n").unwrap();
+    assert_eq!(
+        client.call(&LocalRequest::CheckDrift {
+            project: 1,
+            spec: "docs/product.md".into(),
+            documentation: String::new(),
+            code: String::new(),
+            tests: String::new(),
+            settings: vec![],
+        }),
+        LocalReply::Done
+    );
+    let cleared = client.view_after(&LocalRequest::View);
+    assert!(
+        !cleared
+            .cards
+            .iter()
+            .any(|existing| existing.kind == CardKind::Drift)
+    );
+}

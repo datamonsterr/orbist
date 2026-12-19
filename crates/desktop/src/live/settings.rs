@@ -667,14 +667,21 @@ impl ProjectSource for Home {
             |_| layout.spec.to_string_lossy().into_owned(),
             |relative| relative.to_string_lossy().into_owned(),
         );
-        self.send(&LocalRequest::CheckDrift {
-            project: saved.id.0,
-            spec,
-            documentation: "README.md".to_owned(),
-            code: String::new(),
-            tests: String::new(),
-            settings: Vec::new(),
-        })
+        let documentation = if saved.folder.join("README.md").is_file() {
+            "README.md".to_owned()
+        } else {
+            String::new()
+        };
+        self.link
+            .request(LocalRequest::CheckDrift {
+                project: saved.id.0,
+                spec,
+                documentation,
+                code: String::new(),
+                tests: String::new(),
+                settings: Vec::new(),
+            })
+            .map(drop)
     }
 
     fn projects_home(&self) -> String {

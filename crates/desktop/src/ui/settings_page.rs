@@ -7,10 +7,10 @@ use gpui_component::TitleBar;
 
 use super::Shell;
 use super::boards::{self, Head};
-use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
+use super::common::{button, control, dot, glyph, heading, icon, keycap, mono, size_of};
 use crate::keys::Command;
 use crate::keys::labelled;
-use crate::pages::{Intent, SettingsTab};
+use crate::pages::{Crumb, Intent, SettingsTab};
 use crate::settings::{Control, SettingsRow};
 use crate::theme;
 
@@ -77,19 +77,64 @@ fn developer_group(_: &Shell) -> Option<(&'static str, &'static [(&'static str, 
     None
 }
 
-fn navigation(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let chosen = shell.pages.tab.group();
+fn child_entry(
+    section: SettingsTab,
+    child: SettingsTab,
+    name: &str,
+    current: bool,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders one child page below its open section");
+    let parent = crate::locale::shown(match section.crumb() {
+        Crumb::Named(parent) => parent,
+        Crumb::Detail => "Settings",
+    });
+    button(
+        gpui::SharedString::from(format!("child-{name}")),
+        tr!("{section}: {name}", section = parent, name = name),
+    )
+    .role(Role::Tab)
+    .aria_selected(current)
+    .justify_start()
+    .h(px(30.0))
+    .pl(px(35.0))
+    .pr(px(10.0))
+    .rounded(px(8.0))
+    .text_size(size_of(13.0))
+    .text_color(if current {
+        theme::text()
+    } else {
+        theme::quiet()
+    })
+    .bg(if current {
+        theme::raised()
+    } else {
+        theme::clear()
+    })
+    .children(current.then(|| dot(theme::accent(), 5.0)))
+    .child(div().min_w_0().child(name.to_owned()))
+    .on_click(cx.listener(move |shell, _, window, cx| {
+        shell.run_setting(&Intent::Open(child), window, cx);
+    }))
+    .into_any_element()
+}
+
+fn navigation(shell: &Shell, title: &str, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders the settings sidebar from the open page");
+    let open = shell.pages.tab;
+    let chosen = open.group();
     let extra = developer_group(shell);
     let groups = GROUPS.into_iter().chain(extra).map(|(name, tabs)| {
         let tabs = tabs
             .iter()
-            .map(|(tab, glyph)| {
+            .flat_map(|(tab, glyph)| {
                 let target = PLAIN_TABS
                     .iter()
                     .find(|(label, _)| label == tab)
                     .map_or(SettingsTab::General, |(_, target)| *target);
-                let current = target == chosen;
-                button(*tab, *tab)
+                let current = target == open;
+                let inside = target == chosen;
+                let entry = button(*tab, *tab)
                     .role(Role::Tab)
                     .aria_selected(current)
                     .justify_start()
@@ -97,7 +142,7 @@ fn navigation(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     .px(px(10.0))
                     .rounded(px(8.0))
                     .text_size(size_of(13.5))
-                    .text_color(if current {
+                    .text_color(if inside {
                         theme::text()
                     } else {
                         theme::quiet()
@@ -121,6 +166,21 @@ fn navigation(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.run_setting(&Intent::Open(target), window, cx);
                     }))
+                    .into_any_element();
+                let mut entries = vec![entry];
+                if inside {
+                    for child in target.children() {
+                        let label = match child.crumb() {
+                            Crumb::Named(label) => crate::locale::shown(label).to_owned(),
+                            Crumb::Detail => title.to_owned(),
+                        };
+                        entries.push(child_entry(target, *child, &label, *child == open, cx));
+                    }
+                    if open != target && matches!(open.crumb(), Crumb::Detail) {
+                        entries.push(child_entry(target, open, title, true, cx));
+                    }
+                }
+                entries
             })
             .collect::<Vec<_>>();
         div()
@@ -210,7 +270,11 @@ fn button_intent(label: &str, action: &str) -> Option<Intent> {
 
 fn control_of(row: &SettingsRow, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Renders a settings row control; click handlers dispatch traced intents");
-    let text = |value: &str| mono(value.to_owned(), 12.0).text_color(theme::muted());
+    let text = |value: &str| {
+        mono(value.to_owned(), 12.0)
+            .max_w(px(320.0))
+            .text_color(theme::muted())
+    };
     match &row.control {
         Control::Switch(on) => vec![switch(&row.label, *on)],
         Control::Value(value) => vec![text(value).into_any_element()],
@@ -309,8 +373,8 @@ fn setting(row: &SettingsRow, first: bool, cx: &mut Context<Shell>) -> AnyElemen
         .gap(px(12.0))
         .min_h(px(52.0))
         .px(px(16.0))
-        .py(px(8.0))
-        .child(icon(
+        .py(px(10.0))
+        .child(glyph(
             row.icon,
             16.0,
             if danger {
@@ -896,7 +960,7 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             },
         },
         SettingsRow {
-            icon: "trash",
+            icon: "drop",
             label: tr!("Delete all local data").to_owned(),
             hint: None,
             keycap: None,
@@ -906,7 +970,7 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             },
         },
         SettingsRow {
-            icon: "trash",
+            icon: "reset",
             label: tr!("Reset this computer").to_owned(),
             hint: None,
             keycap: None,
@@ -916,7 +980,7 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             },
         },
         SettingsRow {
-            icon: "trash",
+            icon: "close",
             label: tr!("Remove the app").to_owned(),
             hint: None,
             keycap: None,
@@ -952,31 +1016,57 @@ fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     rows
 }
 
-fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
-    let crumb = head.crumb;
-    let back = head.back.map(|(name, intent)| {
-        let line = boards::act(tr!("Back: {name}", name = name), intent, cx).justify_start();
-        if crumb {
-            return line
-                .gap(px(10.0))
-                .text_size(size_of(13.0))
-                .text_color(theme::accent())
-                .child(icon("chevron-left", 12.0, theme::accent()))
-                .child(name)
-                .child(keycap(Command::Dismiss.keycap()));
+fn breadcrumb(tab: SettingsTab, title: &str, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Renders the settings path; each link dispatches a traced intent");
+    let path = tab.path();
+    let last = path.len().saturating_sub(1);
+    let mut line = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .text_size(size_of(12.5));
+    for (index, (crumb, target)) in path.into_iter().enumerate() {
+        let name = match crumb {
+            Crumb::Named(name) => crate::locale::shown(name).to_owned(),
+            Crumb::Detail => title.to_owned(),
+        };
+        if index > 0 {
+            line = line.child(div().text_color(theme::quiet()).child("/"));
         }
-        line.gap(px(6.0))
-            .text_size(size_of(12.5))
-            .text_color(theme::muted())
-            .child(icon("back", 12.0, theme::quiet()))
-            .child(name)
-    });
+        line = if index == last {
+            line.child(
+                control(
+                    "settings-current",
+                    Role::Label,
+                    tr!("Current page: {name}", name = name),
+                )
+                .min_w_0()
+                .px(px(2.0))
+                .text_color(theme::text())
+                .child(name),
+            )
+        } else {
+            line.child(
+                boards::act(tr!("Back: {name}", name = name), Intent::Open(target), cx)
+                    .px(px(2.0))
+                    .text_color(theme::muted())
+                    .child(name),
+            )
+        };
+    }
+    line
+}
+
+fn heading_of(head: Head, tab: SettingsTab, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Renders the page header from the open page");
     let actions = head.actions;
+    let trail = breadcrumb(tab, &head.title, cx);
     let text = div()
         .flex()
         .flex_col()
         .gap(px(8.0))
-        .children(back)
+        .child(trail)
         .child(
             div()
                 .flex()
@@ -985,7 +1075,14 @@ fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
                 .child(
                     control("settings-title", Role::Heading, tr!("Settings page"))
                         .text_size(size_of(28.0))
-                        .child(head.title),
+                        .min_w_0()
+                        .child(
+                            div()
+                                .when_some(super::probe::title(&head.title), |title, selector| {
+                                    title.debug_selector(move || selector)
+                                })
+                                .child(head.title),
+                        ),
                 )
                 .children(head.beside),
         )
@@ -1027,6 +1124,7 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
             general(shell, cx),
         ),
     });
+    let title = head.title.clone();
     let gap = match shell.pages.tab {
         SettingsTab::PersonalCloud | SettingsTab::DeviceHealth(_) => 16.0,
         _ => 28.0,
@@ -1036,17 +1134,22 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
         .flex_col()
         .gap(px(gap))
         .map(|content| {
-            if narrow {
+            let content = if narrow {
                 content.w_full().px(px(12.0))
             } else {
                 content.w(px(760.0))
-            }
+            };
+            content.debug_selector(|| "settings-column".to_owned())
         })
         .children(super::device_scope::banner(shell, cx))
-        .child(heading_of(head, cx))
+        .child(heading_of(head, shell.pages.tab, cx))
         .children(body);
+    let dialog = (shell.pages.tab == SettingsTab::Devices)
+        .then(|| boards::phone_dialog(shell, cx))
+        .flatten();
     div()
         .size_full()
+        .relative()
         .flex()
         .flex_col()
         .child(header(shell, cx))
@@ -1063,8 +1166,9 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
                 .items_start()
                 .gap(px(40.0))
                 .py(px(32.0))
-                .children((!narrow).then(|| navigation(shell, cx)))
+                .children((!narrow).then(|| navigation(shell, &title, cx)))
                 .child(content),
         )
+        .children(dialog)
         .into_any_element()
 }

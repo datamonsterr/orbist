@@ -30,19 +30,16 @@ pub struct Head {
     pub title: String,
     pub beside: Vec<AnyElement>,
     pub lede: String,
-    pub back: Option<(&'static str, Intent)>,
-    pub crumb: bool,
     pub actions: Vec<AnyElement>,
 }
 
 impl Head {
     pub fn new(title: impl Into<String>, lede: &str) -> Self {
+        orbist_trace::skip!("Builds an empty page header");
         Self {
             title: title.into(),
             beside: Vec::new(),
             lede: lede.to_owned(),
-            back: None,
-            crumb: false,
             actions: Vec::new(),
         }
     }
@@ -90,6 +87,11 @@ pub fn view(
         );
     }
     Some((head, body))
+}
+
+pub fn phone_dialog(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    orbist_trace::skip!("Delegates to the traced Add a phone dialog renderer");
+    devices::phone_dialog(shell, cx)
 }
 
 pub fn act(
@@ -157,13 +159,20 @@ pub fn act(
             | Intent::Cloud(_)
             | Intent::ReviewConfiguration(..)
             | Intent::Configuration(..)
+            | Intent::InvitePhone
+            | Intent::RevokeInvites
+            | Intent::CopyInvite(_)
             | Intent::Open(
-                SettingsTab::PersonalCloud
+                SettingsTab::General
+                    | SettingsTab::Projects
+                    | SettingsTab::Automation
+                    | SettingsTab::Intelligence
+                    | SettingsTab::PersonalCloud
                     | SettingsTab::Devices
                     | SettingsTab::DeviceHealth(_)
                     | SettingsTab::MachineSetup(_)
             )
-    ) || matches!(&intent, Intent::Menu(name) if name == tr!("Decision & extraction chain"));
+    ) || matches!(&intent, Intent::Menu(name) if name == tr!("Decision & extraction chain") || name == crate::pages::PHONE_DIALOG);
     let id = if matches!(intent, Intent::NextLanguage) {
         SharedString::from("language-change")
     } else {
@@ -298,14 +307,24 @@ pub fn label(spoken: impl Into<SharedString>) -> Stateful<Div> {
 }
 
 pub fn quiet(text: impl Into<SharedString>) -> Div {
+    orbist_trace::skip!("Builds a quiet text line");
+    let text: SharedString = text.into();
     div()
+        .min_w_0()
+        .when_some(super::probe::text(&text), |line, name| {
+            line.debug_selector(move || name)
+        })
         .text_size(size_of(12.5))
         .text_color(theme::quiet())
-        .child(text.into())
+        .child(text)
 }
 
 pub fn card() -> Div {
+    orbist_trace::skip!("Builds a plain card container");
     div()
+        .when_some(super::probe::card(), |card, name| {
+            card.debug_selector(move || name)
+        })
         .flex()
         .flex_col()
         .rounded(px(12.0))
@@ -315,6 +334,11 @@ pub fn card() -> Div {
 }
 
 pub fn divided(rows: impl IntoIterator<Item = AnyElement>) -> Div {
+    orbist_trace::skip!("Builds a divided card from rows");
+    let rows: Vec<AnyElement> = rows.into_iter().collect();
+    if rows.is_empty() {
+        return card().child(row(tr!("Nothing here yet")).child(quiet(tr!("Nothing here yet"))));
+    }
     card().children(rows.into_iter().enumerate().map(|(index, row)| {
         div()
             .when(index > 0, |line| {
@@ -355,7 +379,9 @@ pub fn row(spoken: impl Into<SharedString>) -> Stateful<Div> {
 }
 
 pub fn titled(title: impl Into<SharedString>, sub: impl Into<SharedString>) -> Div {
+    orbist_trace::skip!("Builds a title and hint block");
     let sub: SharedString = sub.into();
+    let title: SharedString = title.into();
     div()
         .flex_1()
         .min_w(px(150.0))
@@ -364,9 +390,13 @@ pub fn titled(title: impl Into<SharedString>, sub: impl Into<SharedString>) -> D
         .gap(px(3.0))
         .child(
             div()
+                .min_w_0()
+                .when_some(super::probe::text(&title), |line, name| {
+                    line.debug_selector(move || name)
+                })
                 .text_size(size_of(14.0))
                 .font_weight(FontWeight::MEDIUM)
-                .child(title.into()),
+                .child(title),
         )
         .children((!sub.is_empty()).then(|| quiet(sub)))
 }

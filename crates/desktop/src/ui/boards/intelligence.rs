@@ -161,6 +161,23 @@ fn edits() -> [(Field, &'static str, &'static str); 11] {
     ]
 }
 
+fn edit_glyph(field: Field) -> &'static str {
+    orbist_trace::skip!("Maps an account control to its icon name");
+    match field {
+        Field::UseOn => "folder",
+        Field::FirstMate => "user",
+        Field::Crewmate => "crew",
+        Field::Share => "link",
+        Field::Model => "cpu",
+        Field::Price => "coin",
+        Field::Budget => "scale",
+        Field::Reserve => "chat",
+        Field::Cap => "layers",
+        Field::Cooldown => "clock",
+        Field::Rename => "pencil",
+    }
+}
+
 fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render account actions without recording labels");
     let id = account.id();
@@ -182,7 +199,13 @@ fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
         ),
     ]
     .into_iter()
-    .chain(edits().map(|(field, name, _)| ("pencil", name, Intent::EditAccount(id.clone(), field))))
+    .chain(edits().map(|(field, name, _)| {
+        (
+            edit_glyph(field),
+            name,
+            Intent::EditAccount(id.clone(), field),
+        )
+    }))
     .chain([(
         "integrations",
         tr!("Disconnect"),
@@ -192,12 +215,13 @@ fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .flex_wrap()
         .gap(px(4.))
+        .pl(px(52.0))
+        .pr(px(6.0))
+        .pb(px(10.0))
         .children(entries.map(|(glyph, name, intent)| {
             item(format!("{id}: {name}"), glyph, name, intent, cx)
                 .when(name == tr!("Disconnect"), |line| {
                     line.text_color(theme::lava())
-                        .border_t_1()
-                        .border_color(theme::hairline())
                 })
                 .into_any_element()
         }))
@@ -243,6 +267,15 @@ fn pace_description(account: &Account, id: &str, reset: &str) -> String {
         ),
         (None, _) => tr!("{a0} quota unknown", a0 = id),
     }
+}
+
+fn detail_line(details: String) -> impl IntoElement {
+    orbist_trace::skip!("Aligns account details with the account name");
+    label(details.clone())
+        .pl(px(62.0))
+        .pr(px(16.0))
+        .pb(px(12.0))
+        .child(quiet(details))
 }
 
 fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
@@ -334,14 +367,13 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                     ),
                 ),
         )
-        .child(
-            label(details.clone())
-                .text_size(size_of(12.0))
-                .text_color(theme::quiet())
-                .child(details),
-        )
+        .child(detail_line(details))
         .children(open.then(|| row_menu(account, cx)))
-        .children(account.first_mate.then(|| quiet(tr!("First mate"))))
+        .children(
+            account
+                .first_mate
+                .then(|| quiet(tr!("First mate")).pl(px(62.0)).pb(px(12.0))),
+        )
         .into_any_element()
 }
 
@@ -654,8 +686,9 @@ fn lined(
     spoken: String,
     controls: Vec<AnyElement>,
 ) -> AnyElement {
+    orbist_trace::skip!("Renders one settings row");
     row(spoken)
-        .child(icon(glyph, 16.0, theme::muted()))
+        .child(super::super::common::glyph(glyph, 16.0, theme::muted()))
         .child(titled(title.to_owned(), sub.to_owned()))
         .children(controls)
         .into_any_element()
@@ -1005,7 +1038,7 @@ fn append_switches(
     };
     for (glyph, name, hint, on, applied, change) in [
         (
-            "cpu",
+            "power",
             tr!("Enable System 1"),
             tr!("Requires a configured provider API key"),
             config.enabled,
@@ -1270,6 +1303,7 @@ fn routing(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn table(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Builds the model table from current state and changes nothing");
     let header = div()
         .flex()
         .px(px(16.0))
@@ -1308,7 +1342,6 @@ fn table(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyE
         );
         rows.push(
             row(tr!("Task {a0}", a0 = task.kind))
-                .flex_nowrap()
                 .gap(px(0.0))
                 .child(
                     div()
@@ -1317,10 +1350,10 @@ fn table(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyE
                         .items_center()
                         .gap(px(10.0))
                         .text_size(size_of(14.0))
-                        .child(icon(glyph, 14.0, theme::quiet()))
+                        .child(crate::ui::common::glyph(glyph, 14.0, theme::quiet()))
                         .child(task.kind.clone()),
                 )
-                .child(div().flex_1().flex().child(model))
+                .child(div().flex_1().min_w_0().flex().child(model))
                 .child(div().w(px(150.0)).flex().child(reasoning))
                 .into_any_element(),
         );
@@ -1337,90 +1370,109 @@ fn route(board: &ModelBoard) -> AnyElement {
     .into_any_element()
 }
 
+type LimitChange = fn(&mut orbist_engine::execution::limits::Limits, u64);
+
+fn limit_row(
+    policy: &orbist_engine::execution::limits::Limits,
+    title: &str,
+    glyph: &str,
+    (current, values): (u64, [u64; 3]),
+    change: LimitChange,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Render one limit choice without recording the settings payload");
+    let mut choices = values.to_vec();
+    if !choices.contains(&current) {
+        choices.push(current);
+    }
+    let picked = choices
+        .iter()
+        .position(|n| *n == current)
+        .unwrap_or_default();
+    let options = choices
+        .into_iter()
+        .map(|n| {
+            let mut next = policy.clone();
+            change(&mut next, n);
+            (
+                if n == 0 {
+                    tr!("Off").to_owned()
+                } else {
+                    n.to_string()
+                },
+                Intent::RunLimits(Box::new(next)),
+            )
+        })
+        .collect();
+    lined(
+        glyph,
+        title,
+        "",
+        title.to_owned(),
+        vec![segmented(title, options, picked, cx)],
+    )
+}
+
 fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
     orbist_trace::skip!("Render limit choices without recording the settings payload");
     let policy = &board.limits;
     let mut setting =
-        |title: &str,
-         current: u64,
-         values: [u64; 3],
-         change: fn(&mut orbist_engine::execution::limits::Limits, u64)| {
-            let mut choices = values.to_vec();
-            if !choices.contains(&current) {
-                choices.push(current);
-            }
-            let picked = choices
-                .iter()
-                .position(|n| *n == current)
-                .unwrap_or_default();
-            let options = choices
-                .into_iter()
-                .map(|n| {
-                    let mut next = policy.clone();
-                    change(&mut next, n);
-                    (
-                        if n == 0 {
-                            tr!("Off").to_owned()
-                        } else {
-                            n.to_string()
-                        },
-                        Intent::RunLimits(Box::new(next)),
-                    )
-                })
-                .collect();
-            lined(
-                "pulse",
-                title,
-                "",
-                title.to_owned(),
-                vec![segmented(title, options, picked, cx)],
-            )
+        |title: &str, glyph: &str, current: u64, values: [u64; 3], change: LimitChange| {
+            limit_row(policy, title, glyph, (current, values), change, cx)
         };
     [
         setting(
             tr!("Silence (seconds)"),
+            "pause",
             policy.silence,
             [300, 600, 1800],
             |p, n| p.silence = n,
         ),
         setting(
             tr!("No progress (seconds)"),
+            "stop",
             policy.no_progress,
             [600, 1800, 3600],
             |p, n| p.no_progress = n,
         ),
         setting(
             tr!("Work duration (seconds)"),
+            "clock",
             policy.wall_clock.unwrap_or_default(),
             [0, 3600, 7200],
             |p, n| p.wall_clock = (n > 0).then_some(n),
         ),
         setting(
             tr!("Command timeout (seconds)"),
+            "terminal",
             policy.commands.timeout,
             [600, 1800, 3600],
             |p, n| p.commands.timeout = n,
         ),
         setting(
             tr!("Command memory (GiB)"),
+            "cpu",
             policy.commands.max_rss >> 30,
             [4, 8, 16],
             |p, n| p.commands.max_rss = n << 30,
         ),
         setting(
             tr!("Context ceiling (tokens)"),
+            "gauge",
             policy.context.unwrap_or_default(),
             [0, 100_000, 200_000],
             |p, n| p.context = (n > 0).then_some(n),
         ),
         setting(
             tr!("Large turn (tokens)"),
+            "max",
             policy.large_input,
             [50_000, 100_000, 200_000],
             |p, n| p.large_input = n,
         ),
         setting(
             tr!("Claude cache (seconds)"),
+            "claude",
             policy.cache_ttl.get("claude").copied().unwrap_or(300),
             [0, 300, 3600],
             |p, n| {
@@ -1429,6 +1481,7 @@ fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
         ),
         setting(
             tr!("Codex cache (seconds)"),
+            "hexagon",
             policy.cache_ttl.get("codex").copied().unwrap_or(300),
             [0, 300, 3600],
             |p, n| {
@@ -1436,6 +1489,46 @@ fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
             },
         ),
     ]
+}
+
+fn skills_row(board: &ModelBoard, cx: &mut Context<Shell>) -> (String, Vec<AnyElement>) {
+    orbist_trace::skip!("Render the skills row from the current board");
+    let names: Vec<&str> = board
+        .skills
+        .split(", ")
+        .filter(|name| !name.is_empty())
+        .collect();
+    let count: String = match names.len() {
+        0 => tr!("No skills").to_owned(),
+        1 => tr!("1 skill").to_owned(),
+        many => tr!("{count} skills", count = many),
+    };
+    let skills = vec![
+        link(
+            tr!("Global instructions and skills: Edit"),
+            tr!("Edit"),
+            Intent::Ask(tr!("Edit the global instructions and skills").to_owned()),
+            cx,
+        )
+        .into_any_element(),
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.0))
+            .pl(px(28.0))
+            .children(names.into_iter().map(|name| {
+                mono(name.to_owned(), 12.0)
+                    .px(px(8.0))
+                    .py(px(2.0))
+                    .rounded(px(6.0))
+                    .bg(theme::raised())
+                    .text_color(theme::quiet())
+            }))
+            .into_any_element(),
+    ];
+    (count, skills)
 }
 
 fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
@@ -1472,18 +1565,7 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
         Intent::Reporting(!board.reporting),
         cx,
     );
-    let skills = vec![
-        mono(board.skills.clone(), 12.0)
-            .text_color(theme::quiet())
-            .into_any_element(),
-        link(
-            tr!("Global instructions and skills: Edit"),
-            tr!("Edit"),
-            Intent::Ask(tr!("Edit the global instructions and skills").to_owned()),
-            cx,
-        )
-        .into_any_element(),
-    ];
+    let (count, skills) = skills_row(board, cx);
     orbist_trace::skip!("Render model and run limits for the current settings");
     divided(
         [
@@ -1505,7 +1587,7 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
                 vec![summarize],
             ),
             lined(
-                "pulse",
+                "usage",
                 tr!("Usage reporting"),
                 "",
                 tr!("Setting Usage reporting").to_owned(),
@@ -1514,7 +1596,7 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
             lined(
                 "book",
                 tr!("Global instructions and skills"),
-                "",
+                &count,
                 tr!("Global instructions and skills: {a0}", a0 = board.skills),
                 skills,
             ),
@@ -1589,10 +1671,20 @@ pub fn view(
         return accounts_tab(state, shell, window, cx);
     }
     let board = shell.sources().models();
-    let head = Head::new(
-        tr!("Intelligence"),
-        tr!("Which model does what, and when to ask you."),
-    );
+    let head = match state.tab {
+        SettingsTab::Routing => Head::new(
+            tr!("Routing"),
+            tr!("Where each kind of task goes first, and what it falls back to."),
+        ),
+        SettingsTab::Limits => Head::new(
+            tr!("Limits"),
+            tr!("When work pauses, stops or asks you first."),
+        ),
+        _ => Head::new(
+            tr!("Models"),
+            tr!("Which model does what, and when to ask you."),
+        ),
+    };
     let mut body = vec![tabs(state.tab, cx)];
     let all = state.tab == SettingsTab::Models;
     if all {

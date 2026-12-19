@@ -3,6 +3,8 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement, Styled, div, px, svg,
 };
 
+use gpui::prelude::FluentBuilder;
+
 use crate::cloud::sign_in_enabled;
 use crate::cues::Cue;
 use crate::theme;
@@ -17,8 +19,10 @@ pub fn control(
     role: Role,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
+    orbist_trace::skip!("Builds a labelled control element");
     let label: SharedString = label.into();
     let selector = label.to_string();
+    super::probe::note(&selector);
     div()
         .id(id)
         .role(role)
@@ -101,11 +105,24 @@ pub(super) fn project_mark([color, glyph]: [u8; 2]) -> (&'static str, gpui::Hsla
 }
 
 pub fn icon(name: &str, size: f32, color: gpui::Hsla) -> AnyElement {
+    orbist_trace::skip!("Builds an icon element and notes a missing asset for tests");
+    super::probe::icon(name);
     svg()
         .path(format!("icons/{name}.svg"))
         .size(px(size))
         .flex_none()
         .text_color(color)
+        .into_any_element()
+}
+
+pub fn glyph(name: &str, size: f32, color: gpui::Hsla) -> AnyElement {
+    orbist_trace::skip!("Builds a row icon element");
+    div()
+        .flex_none()
+        .when_some(super::probe::glyph(name), |wrap, selector| {
+            wrap.debug_selector(move || selector)
+        })
+        .child(icon(name, size, color))
         .into_any_element()
 }
 
@@ -169,8 +186,15 @@ pub fn mark(cue: Cue, color: gpui::Hsla, size: f32) -> AnyElement {
 }
 
 pub fn mono(text: impl Into<SharedString>, size: f32) -> Div {
+    orbist_trace::skip!("Builds a monospace text element");
+    let text: SharedString = text.into();
+    let selector = super::probe::text(&text);
     div()
+        .min_w_0()
         .font_family(theme::mono())
         .text_size(size_of(size))
-        .child(text.into())
+        .when_some(selector, |line, selector| {
+            line.debug_selector(move || selector)
+        })
+        .child(text)
 }

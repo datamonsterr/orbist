@@ -437,6 +437,15 @@
    "page": "settings",
    "is_interactive": true
   },
+  "Set-PhoneDetail.dc.html": {
+   "x": 6960,
+   "y": 7920,
+   "w": 1280,
+   "h": 1580,
+   "title": "Settings — Phone detail",
+   "page": "settings",
+   "is_interactive": true
+  },
   "Set-Usage.dc.html": {
    "x": 5440,
    "y": 4240,

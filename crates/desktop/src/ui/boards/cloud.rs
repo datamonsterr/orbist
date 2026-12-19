@@ -8,7 +8,7 @@ use super::{
 use crate::cloud::{Action, Sample, State, device_id};
 use crate::model::Provider;
 use crate::pages::{Intent, SettingsTab};
-use crate::sources::Device;
+use crate::sources::{Device, DeviceAction};
 use crate::theme;
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement, Role, SharedString, Styled, div,
@@ -429,13 +429,8 @@ fn fact(name: &str, value: impl Into<String>) -> AnyElement {
         .into_any_element()
 }
 fn headline(name: &str, lede: &str) -> Head {
-    let mut head = Head::new(name, lede);
-    head.back = Some((
-        tr!("Settings / Devices"),
-        Intent::Open(SettingsTab::Devices),
-    ));
-    head.crumb = true;
-    head
+    orbist_trace::skip!("Builds a page header");
+    Head::new(name, lede)
 }
 pub fn summary(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders the local cloud summary without recording account details");
@@ -1342,13 +1337,14 @@ fn tight(line: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
 }
 
 fn glyph_row(glyph: &str, title: &str, sub: String, value: String) -> AnyElement {
+    orbist_trace::skip!("Builds a device health row from values already read");
     let spoken = [title, sub.as_str(), value.as_str()]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
     tight(row(spoken))
-        .child(icon(glyph, 18.0, theme::muted()))
+        .child(crate::ui::common::glyph(glyph, 18.0, theme::muted()))
         .child(titled(title.to_owned(), sub).gap(px(0.0)))
         .children((!value.is_empty()).then(|| mono(value, 12.0).text_color(theme::muted())))
         .into_any_element()
@@ -1493,7 +1489,7 @@ fn session_row(
         },
     );
     tight(row(title))
-        .child(icon(glyph, 18.0, theme::muted()))
+        .child(crate::ui::common::glyph(glyph, 18.0, theme::muted()))
         .child(titled(title, sub).gap(px(0.0)))
         .child(neutral(
             tr!("Open session"),
@@ -1619,6 +1615,61 @@ fn configuration(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> Option
     Some(section(tr!("Configuration"), divided(rows)))
 }
 
+fn phone(device: &Device, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Renders the phone detail page; its actions dispatch traced intents");
+    let name = &device.name;
+    let contact = device
+        .last_contact_ms
+        .map_or_else(|| tr!("Unknown").to_owned(), |ms| time(ms / 1000));
+    let approval = row(tr!("Device approval and revocation"))
+        .child(titled(
+            tr!("Device approval and revocation"),
+            tr!("Lets this phone approve and revoke other devices."),
+        ))
+        .child(outline(
+            format!("{name}: {}", tr!("Allow device approval and revocation")),
+            tr!("Allow"),
+            Intent::Device(name.clone(), DeviceAction::PhoneAuthority(true)),
+            cx,
+        ))
+        .child(outline(
+            format!("{name}: {}", tr!("Disable device approval and revocation")),
+            tr!("Disable"),
+            Intent::Device(name.clone(), DeviceAction::PhoneAuthority(false)),
+            cx,
+        ))
+        .into_any_element();
+    let remove = row(tr!("Remove this phone"))
+        .child(titled(
+            tr!("Remove this phone"),
+            tr!("It must be paired again to reconnect."),
+        ))
+        .child(
+            outline(
+                format!("{name}: {}", tr!("Remove")),
+                tr!("Remove"),
+                Intent::Device(name.clone(), DeviceAction::Remove),
+                cx,
+            )
+            .text_color(theme::lava()),
+        )
+        .into_any_element();
+    (
+        headline(name, &device.status),
+        vec![
+            section(
+                tr!("Phone"),
+                divided([
+                    fact(tr!("Status"), device.status.clone()),
+                    fact(tr!("Last contact"), contact),
+                    fact(tr!("Address"), device.address.clone()),
+                ]),
+            ),
+            section(tr!("Actions"), divided([approval, remove])),
+        ],
+    )
+}
+
 const STEPS: usize = 5;
 
 #[allow(clippy::too_many_lines)]
@@ -1626,12 +1677,15 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
     orbist_trace::skip!("health only builds view elements from current state and changes nothing");
     let sources = shell.sources();
     let board = sources.devices();
-    let Some(device) = board.devices.get(index).filter(|d| !d.phone) else {
+    let Some(device) = board.devices.get(index) else {
         return (
             headline(tr!("Devices"), ""),
             vec![text(tr!("Service unavailable"))],
         );
     };
+    if device.phone {
+        return phone(device, cx);
+    }
     let name = &device.name;
     let Some(id) = device_id(sources, index) else {
         return (
@@ -1825,8 +1879,9 @@ fn metrics(reading: &HealthView, sample: Option<&Sample>) -> Vec<AnyElement> {
     rows
 }
 fn choice_row(glyph: &str, title: &str, note: String, value: String) -> AnyElement {
+    orbist_trace::skip!("Builds a setup choice row from values already read");
     tight(row(format!("{title} · {value}")))
-        .child(icon(glyph, 18.0, theme::muted()))
+        .child(crate::ui::common::glyph(glyph, 18.0, theme::muted()))
         .child(titled(title.to_owned(), note).gap(px(0.0)))
         .child(
             div()

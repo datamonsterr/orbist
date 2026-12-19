@@ -104,11 +104,11 @@ fn secret(secret: &Secret, cx: &mut Context<Shell>) -> AnyElement {
     let used = secret.use_note != UNUSED;
     let name = secret.name.clone();
     row(format!("{name}: {}", secret.use_note))
-        .flex_nowrap()
         .child(icon("secrets", 16.0, theme::quiet()))
         .child(
             div()
                 .flex_1()
+                .min_w(px(220.0))
                 .flex()
                 .flex_col()
                 .gap(px(4.0))

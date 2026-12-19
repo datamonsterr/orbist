@@ -945,6 +945,25 @@ fn takeover_mates(computer: &str, standby: &Standby) -> Vec<Mate> {
     mates
 }
 
+fn first_mates(computer: &str, names: Vec<String>, standby: &Standby) -> Vec<Mate> {
+    orbist_trace::skip!("Pure projection of the workspace first mates for the Devices board");
+    let runs_on = if standby.active.is_empty() {
+        computer
+    } else {
+        standby.active.as_str()
+    };
+    names
+        .into_iter()
+        .map(|name| Mate {
+            name,
+            computer: runs_on.to_owned(),
+            here: runs_on == computer,
+            action: String::new(),
+        })
+        .chain(takeover_mates(computer, standby))
+        .collect()
+}
+
 fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby {
     orbist_trace::skip!("Pure projection of fleet standby view for the Devices board");
     let Some(view) = &fleet.standby else {
@@ -1590,27 +1609,17 @@ impl DeviceSource for Home {
         };
         let devices = self.device_rows(&fleet, &tailscale, view_logins);
         let records = self.engine_records();
-        let requests = if remote {
-            Vec::new()
-        } else {
-            records
-                .iter()
-                .filter(|record| record.key.starts_with("remote/request/"))
-                .filter_map(|record| serde_json::from_value(record.value.clone()).ok())
-                .collect()
-        };
-        let connections = records
-            .iter()
-            .filter(|_| !remote)
-            .filter_map(|record| {
-                let fingerprint = record.key.strip_prefix("remote/desktop/")?;
-                let desktop =
-                    serde_json::from_value::<AllowedDesktop>(record.value.clone()).ok()?;
-                Some((fingerprint.to_owned(), format!("{:?}", desktop.role)))
-            })
-            .collect();
+        let (requests, connections) = remote_desktops(&records, remote);
         let moving = fleet.home_move.as_ref().map(move_percent);
         let standby_info = live_standby(&self.computer, &fleet);
+        let mate_names: Vec<String> = std::iter::once(tr!("Global").to_owned())
+            .chain(
+                self.listed_projects()
+                    .into_iter()
+                    .filter(|_| !remote)
+                    .map(|project| project.settings.name),
+            )
+            .collect();
         let fleet_ui = self.fleet_ui.borrow();
         let pairing = fleet_ui.current_pairing(&fleet).cloned();
         let discovered = if fleet.discovered.is_empty() {
@@ -1647,7 +1656,7 @@ impl DeviceSource for Home {
                 .collect(),
             requests,
             devices,
-            mates: takeover_mates(&self.computer, &standby_info),
+            mates: first_mates(&self.computer, mate_names, &standby_info),
             standby: standby_info,
             placement: Placement {
                 recommended: workload(recommended),
@@ -3927,6 +3936,30 @@ impl ObserveSource for Home {
         orbist_trace::skip!("Delegates to Home::export_diagnostic_corpus");
         self.export_diagnostic_corpus();
     }
+}
+
+fn remote_desktops(
+    records: &[Record],
+    remote: bool,
+) -> (Vec<orbist_protocol::DesktopRequest>, Vec<(String, String)>) {
+    orbist_trace::skip!("Reads desktop requests and allowed desktops from records already held");
+    if remote {
+        return (Vec::new(), Vec::new());
+    }
+    let requests = records
+        .iter()
+        .filter(|record| record.key.starts_with("remote/request/"))
+        .filter_map(|record| serde_json::from_value(record.value.clone()).ok())
+        .collect();
+    let connections = records
+        .iter()
+        .filter_map(|record| {
+            let fingerprint = record.key.strip_prefix("remote/desktop/")?;
+            let desktop = serde_json::from_value::<AllowedDesktop>(record.value.clone()).ok()?;
+            Some((fingerprint.to_owned(), format!("{:?}", desktop.role)))
+        })
+        .collect();
+    (requests, connections)
 }
 
 #[must_use]

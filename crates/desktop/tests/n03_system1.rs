@@ -56,7 +56,7 @@ fn edit_decisions(cx: &mut TestAppContext) {
 #[gpui::test]
 fn edit_by_keyboard(cx: &mut TestAppContext) {
     let (_, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Models);
-    for key in ["tab", "tab", "enter"] {
+    for key in ["tab", "tab", "tab", "tab", "tab", "enter"] {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         common::press(cx, key);
     }

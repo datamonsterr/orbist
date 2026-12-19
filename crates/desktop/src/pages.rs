@@ -32,15 +32,99 @@ pub enum SettingsTab {
     Observe,
 }
 
+pub const PHONE_DIALOG: &str = "Add a phone";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Crumb {
+    Named(&'static str),
+    Detail,
+}
+
 impl SettingsTab {
     #[must_use]
     pub const fn group(self) -> Self {
+        orbist_trace::skip!("Pure page group lookup");
         match self {
             Self::PersonalCloud | Self::DeviceHealth(_) | Self::MachineSetup(_) => Self::Devices,
             Self::ProjectPage(_) => Self::Projects,
             Self::Models | Self::Routing | Self::Limits => Self::Intelligence,
             Self::AutomationRule(_) => Self::Automation,
-            tab => tab,
+            Self::General
+            | Self::Appearance
+            | Self::Keyboard
+            | Self::Panels
+            | Self::Projects
+            | Self::Intelligence
+            | Self::Usage
+            | Self::Runbooks
+            | Self::Automation
+            | Self::Integrations
+            | Self::Secrets
+            | Self::Devices
+            | Self::Observe => self,
+        }
+    }
+
+    #[must_use]
+    pub const fn crumb(self) -> Crumb {
+        orbist_trace::skip!("Pure breadcrumb label lookup");
+        match self {
+            Self::General => Crumb::Named("General"),
+            Self::Appearance => Crumb::Named("Appearance"),
+            Self::Keyboard => Crumb::Named("Keyboard"),
+            Self::Panels => Crumb::Named("Panels"),
+            Self::Projects => Crumb::Named("Projects"),
+            Self::Intelligence => Crumb::Named("Intelligence"),
+            Self::Models => Crumb::Named("Models"),
+            Self::Routing => Crumb::Named("Routing"),
+            Self::Limits => Crumb::Named("Limits"),
+            Self::Usage => Crumb::Named("Usage"),
+            Self::Runbooks => Crumb::Named("Runbooks"),
+            Self::Automation => Crumb::Named("Automation"),
+            Self::Integrations => Crumb::Named("Integrations"),
+            Self::Secrets => Crumb::Named("Secrets"),
+            Self::Devices => Crumb::Named("Devices"),
+            Self::PersonalCloud => Crumb::Named("Personal cloud"),
+            Self::Observe => Crumb::Named("Observe"),
+            Self::ProjectPage(_)
+            | Self::AutomationRule(_)
+            | Self::DeviceHealth(_)
+            | Self::MachineSetup(_) => Crumb::Detail,
+        }
+    }
+
+    #[must_use]
+    pub fn path(self) -> Vec<(Crumb, Self)> {
+        orbist_trace::skip!("Pure navigation path derived from the page group");
+        let section = self.group();
+        let mut path = vec![
+            (Crumb::Named("Settings"), Self::General),
+            (section.crumb(), section),
+        ];
+        if self != section {
+            path.push((self.crumb(), self));
+        }
+        path
+    }
+
+    #[must_use]
+    pub fn parent(self) -> Option<Self> {
+        orbist_trace::skip!("Pure navigation lookup used by the Escape key");
+        let path = self.path();
+        if path.len() > 2 {
+            path.iter().rev().nth(1).map(|(_, tab)| *tab)
+        } else {
+            None
+        }
+    }
+
+    #[must_use]
+    pub const fn children(self) -> &'static [Self] {
+        orbist_trace::skip!("Pure list of fixed child pages");
+        match self {
+            Self::Devices => &[Self::PersonalCloud],
+            Self::Intelligence => &[Self::Models, Self::Routing, Self::Limits],
+            _ => &[],
         }
     }
 }
@@ -591,12 +675,14 @@ fn look(intent: &Intent, sources: &dyn SettingsSources) -> Effect {
 }
 
 fn toggle_menu(intent: &Intent, state: &mut PageState) {
+    orbist_trace::skip!("Menu state toggle; the caller records the intent");
     state.menu = match intent {
         Intent::Menu(name) => state
             .menu
             .take()
             .filter(|open| open == name)
             .map_or_else(|| Some(name.clone()), |_| None),
+        Intent::CopyInvite(_) if state.menu.as_deref() == Some(PHONE_DIALOG) => state.menu.take(),
         _ => None,
     };
 }
@@ -644,7 +730,10 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             state.settings_error = sources.discover_devices().err();
         }
         Intent::DecideDesktop(request, allow) => sources.decide_desktop(request, *allow),
-        Intent::InvitePhone => sources.invite_phone(),
+        Intent::InvitePhone => {
+            sources.invite_phone();
+            state.menu = Some(PHONE_DIALOG.to_owned());
+        }
         Intent::RevokeInvites => sources.revoke_invites(),
         Intent::Choose(profile) => pairing(sources, |enrollment| enrollment.request(*profile)),
         Intent::Authorize => {

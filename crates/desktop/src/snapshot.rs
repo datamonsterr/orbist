@@ -97,6 +97,7 @@ fn card_state(name: &str) -> Option<State> {
 }
 
 fn settings_tab(name: &str) -> Option<SettingsTab> {
+    orbist_trace::skip!("Maps a snapshot name to a settings page");
     Some(match name {
         "settings-appearance" => SettingsTab::Appearance,
         "settings-panels" => SettingsTab::Panels,
@@ -110,9 +111,11 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
         "settings-automation-rule" => SettingsTab::AutomationRule(0),
         "settings-integrations" => SettingsTab::Integrations,
         "settings-secrets" => SettingsTab::Secrets,
-        "settings-devices" => SettingsTab::Devices,
+        "settings-devices" | "settings-devices-long" => SettingsTab::Devices,
         "settings-personal-cloud" => SettingsTab::PersonalCloud,
         "settings-device-health" => SettingsTab::DeviceHealth(1),
+        "settings-phone-detail" => SettingsTab::DeviceHealth(4),
+        "settings-limits-long" => SettingsTab::Limits,
         "card-machine-setup" => SettingsTab::MachineSetup(1),
         "settings-observe" => SettingsTab::Observe,
         _ => return None,
@@ -120,9 +123,9 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
 }
 
 fn as_drawn(tab: SettingsTab) -> Option<Intent> {
+    orbist_trace::skip!("Selects the open menu for a snapshot");
     Some(match tab {
         SettingsTab::Intelligence => Intent::Menu("menu Codex · Work".to_owned()),
-        SettingsTab::Devices => Intent::Menu("menu home-server".to_owned()),
         SettingsTab::Integrations => Intent::ShowActions("GitHub".to_owned()),
         _ => return None,
     })
@@ -179,6 +182,7 @@ fn record_state(name: &str) -> State {
 }
 
 fn settings_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds a static settings snapshot state");
     if name == "settings-appearance-light" {
         return Some(State {
             tab: Some(SettingsTab::Appearance),
@@ -188,8 +192,8 @@ fn settings_state(name: &str) -> Option<State> {
     }
     if name == "settings-devices-invite" {
         return Some(State {
-            tab: Some(SettingsTab::Devices),
             prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Devices, window, cx);
                 shell.run_setting(&Intent::InvitePhone, window, cx);
             }),
             ..open(Overlay::Settings)
@@ -204,6 +208,9 @@ fn settings_state(name: &str) -> Option<State> {
                 state.workspace = FixtureWorkspace::sample();
             }
             _ => {}
+        }
+        if name.ends_with("-long") {
+            state.workspace = FixtureWorkspace::crowded();
         }
         return Some(state);
     }

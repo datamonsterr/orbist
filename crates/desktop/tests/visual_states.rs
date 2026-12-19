@@ -48,7 +48,7 @@ fn device_health_links_back_to_setup_and_work(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
-            "Back: Settings / Devices",
+            "Back: Devices",
             "Available · No adjustment recommended · external power · 1 / 3 agents · 0 / 1 builds",
             "Memory · 8 GB free · 8 / 16 GB used",
             "Configuration applied · Matches the workspace template. · rev 12",
@@ -75,9 +75,9 @@ fn device_health_flags_a_configuration_behind_the_workspace(cx: &mut TestAppCont
 #[gpui::test]
 fn breadcrumb_returns_to_devices(cx: &mut TestAppContext) {
     let (_shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::DeviceHealth(1));
-    click(cx, "Back: Settings / Devices");
+    click(cx, "Back: Devices");
     assert_seen(cx, &["studio-mac: Health and history"]);
-    assert!(!seen(cx, "Back: Settings / Devices"));
+    assert!(!seen(cx, "Back: Devices"));
 }
 
 #[gpui::test]
@@ -86,7 +86,7 @@ fn machine_setup_frames_pair_and_hold_the_session_card(cx: &mut TestAppContext) 
     assert_seen(
         cx,
         &[
-            "Back: Settings / Devices",
+            "Back: Devices",
             "studio-mac · misty comet",
             "Template · Studio defaults",
             "Role · Worker",

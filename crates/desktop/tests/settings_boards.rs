@@ -83,7 +83,7 @@ fn intelligence_is_one_page_with_tabs(cx: &mut TestAppContext) {
             "Helper: Image generation",
             "Task Plan",
             "Ask before spending more than $5.00",
-            "Global instructions and skills: 2 skills",
+            "Global instructions and skills: research-notes (User), release-checklist (Project)",
         ],
     );
     click(cx, "medium model: claude-sonnet-5-5");

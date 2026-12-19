@@ -1,8 +1,9 @@
 use std::f32::consts::{PI, TAU};
 
 use gpui::{
-    AnyElement, Context, Div, Hsla, IntoElement, ParentElement, Pixels, Point, Role, SharedString,
-    Stateful, Styled, Window, canvas, div, prelude::FluentBuilder, px,
+    AnyElement, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
+    prelude::FluentBuilder, px,
 };
 use orbist_protocol::fleet::{Action, DeviceControlView, DeviceView, View};
 use qrcodegen::{QrCode, QrCodeEcc};
@@ -13,7 +14,9 @@ use super::super::{
     ALLOW_DESKTOP_KEY, COPY_INVITE_KEY, NEW_INVITE_KEY, REFUSE_DESKTOP_KEY, REVOKE_INVITE_KEY,
     Shell,
 };
-use super::{Head, act, card, divided, floating, item, outline, row, section, segmented, titled};
+use super::{
+    Head, act, card, divided, floating, item, outline, quiet, row, section, segmented, titled,
+};
 use crate::flows::{Pairing, Profile};
 use crate::keys::keycap_for;
 use crate::pages::{Intent, PageState, TakeoverPrompt};
@@ -194,6 +197,24 @@ fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
 
 fn mates(shell: &Shell, mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("First mate controls reflect the available accounts");
+    if mates.is_empty() {
+        return card()
+            .child(
+                row(tr!("No first mates yet"))
+                    .child(icon("brand", 22.0, theme::muted()))
+                    .child(titled(
+                        tr!("No first mates yet"),
+                        tr!("Add a project and its first mate appears here with the computer it runs on."),
+                    ))
+                    .child(outline(
+                        tr!("Add a project"),
+                        tr!("Add a project"),
+                        Intent::Open(crate::pages::SettingsTab::Projects),
+                        cx,
+                    )),
+            )
+            .into_any_element();
+    }
     divided(mates.iter().map(|mate| {
         let intent = if mate.action == tr!("Take over") {
             if mate.here {
@@ -204,6 +225,14 @@ fn mates(shell: &Shell, mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
         } else {
             shell.ask_setting(format!("{} {}", mate.action, mate.name))
         };
+        let action = (!mate.action.is_empty()).then(|| {
+            outline(
+                format!("{}: {}", mate.name, mate.action),
+                mate.action.clone(),
+                intent,
+                cx,
+            )
+        });
         row(format!("{}: {}", mate.name, mate.computer))
             .child(icon(
                 "brand",
@@ -218,12 +247,7 @@ fn mates(shell: &Shell, mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
                 titled(mate.name.clone(), "")
                     .child(mono(mate.computer.clone(), 12.0).text_color(theme::quiet())),
             )
-            .child(outline(
-                format!("{}: {}", mate.name, mate.action),
-                mate.action.clone(),
-                intent,
-                cx,
-            ))
+            .children(action)
             .into_any_element()
     }))
     .into_any_element()
@@ -274,6 +298,7 @@ fn draw_wires(
 }
 
 fn topology(devices: &[Device]) -> AnyElement {
+    orbist_trace::skip!("Draws the device map from current state");
     let others: Vec<(Device, (f32, f32))> = devices
         .iter()
         .skip(1)
@@ -317,7 +342,13 @@ fn topology(devices: &[Device]) -> AnyElement {
                     .border_color(color)
                     .bg(theme::raised()),
             )
-            .child(div().text_size(size_of(11.5)).child(name.to_owned()))
+            .child(
+                div()
+                    .max_w_full()
+                    .truncate()
+                    .text_size(size_of(11.5))
+                    .child(name.to_owned()),
+            )
     };
     let mut marks = vec![node(tr!("this computer"), CENTER, false, theme::accent())];
     for (device, spot) in &others {
@@ -346,7 +377,9 @@ fn topology(devices: &[Device]) -> AnyElement {
             control(SharedString::from(spoken.clone()), Role::Image, spoken)
                 .relative()
                 .flex_none()
-                .w(px(760.0))
+                .w_full()
+                .max_w(px(760.0))
+                .overflow_hidden()
                 .h(px(236.0))
                 .child(wires)
                 .children(marks)
@@ -416,7 +449,7 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
             ("pencil", tr!("Rename"), edit(tr!("Rename"))),
             ("globe", tr!("Change address"), edit(tr!("Change address"))),
             (
-                "arrow-right",
+                "move",
                 tr!("Move home here"),
                 act_on(DeviceAction::MoveHome),
             ),
@@ -543,63 +576,92 @@ fn device_row(
         }
     });
     parts.extend(accounts.clone());
-    row(format!("{}: {}", device.name, parts.join(", ")))
-        .child(icon(
-            if device.phone { "phone" } else { "monitor" },
-            15.0,
-            theme::quiet(),
-        ))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(120.0))
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .child(div().text_size(size_of(14.0)).child(device.name.clone()))
-                .child(
-                    div()
-                        .text_size(size_of(12.5))
-                        .text_color(theme::quiet())
-                        .child(device.role.clone()),
-                ),
-        )
-        .children((!device.phone).then(|| {
-            super::link(
-                tr!("{name}: Health and history", name = device.name),
-                tr!("Health"),
-                Intent::Open(crate::pages::SettingsTab::DeviceHealth(index)),
-                cx,
+    let opens = if device.phone {
+        tr!("{name}: Phone details", name = device.name)
+    } else {
+        tr!("{name}: Health and history", name = device.name)
+    };
+    let detail = act(
+        opens,
+        Intent::Open(crate::pages::SettingsTab::DeviceHealth(index)),
+        cx,
+    )
+    .flex_1()
+    .min_w_0()
+    .justify_start()
+    .gap(px(12.0))
+    .px(px(16.0))
+    .py(px(10.0))
+    .rounded(px(0.0))
+    .child(icon(
+        if device.phone { "phone" } else { "monitor" },
+        15.0,
+        theme::quiet(),
+    ))
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .items_start()
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(size_of(14.0))
+                    .child(device.name.clone()),
             )
-        }))
+            .children((!device.role.is_empty()).then(|| {
+                div()
+                    .min_w_0()
+                    .text_size(size_of(12.5))
+                    .text_color(theme::quiet())
+                    .child(device.role.clone())
+            })),
+    )
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .items_start()
+            .child(mono(device.address.clone(), 12.0).text_color(theme::quiet()))
+            .children((!meta.is_empty()).then(|| mono(meta, 11.5).text_color(theme::quiet())))
+            .children(accounts.map(|labels| mono(labels, 12.0).text_color(theme::quiet()))),
+    )
+    .child(
+        div()
+            .w(px(120.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(dot(color, 6.0))
+            .child(mono(device.status.clone(), 12.0).text_color(color)),
+    );
+    let more = div()
+        .relative()
+        .flex_none()
+        .pr(px(16.0))
         .child(
-            div()
-                .flex()
-                .flex_col()
-                .child(mono(device.address.clone(), 12.0).text_color(theme::quiet()))
-                .children((!meta.is_empty()).then(|| mono(meta, 11.5).text_color(theme::quiet())))
-                .children(accounts.map(|labels| mono(labels, 12.0).text_color(theme::quiet()))),
+            act(tr!("{a0}: More", a0 = device.name), Intent::Menu(menu), cx)
+                .size(px(28.0))
+                .child(icon("dots", 16.0, theme::muted()))
+                .on_click(|_, _, cx| cx.stop_propagation()),
         )
-        .child(
-            div()
-                .w(px(130.0))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(dot(color, 6.0))
-                .child(mono(device.status.clone(), 12.0).text_color(color)),
-        )
-        .child(
-            div()
-                .relative()
-                .child(
-                    act(tr!("{a0}: More", a0 = device.name), Intent::Menu(menu), cx)
-                        .size(px(28.0))
-                        .child(icon("dots", 16.0, theme::muted())),
-                )
-                .children(open.then(|| device_menu(device, fleet, cx))),
-        )
-        .into_any_element()
+        .children(open.then(|| device_menu(device, fleet, cx)));
+    control(
+        SharedString::from(format!("device-{}", device.name)),
+        Role::Group,
+        format!("{}: {}", device.name, parts.join(", ")),
+    )
+    .flex()
+    .items_center()
+    .min_h(px(52.0))
+    .child(detail)
+    .child(more)
+    .into_any_element()
 }
 
 fn yours(
@@ -666,6 +728,7 @@ fn invite_addresses(link: &str) -> impl Iterator<Item = &str> {
 }
 
 fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders the invitation; its actions dispatch traced intents");
     let action = |spoken: &str, text: &str, key: &str, intent: Intent, cx: &mut Context<Shell>| {
         outline(spoken.to_owned(), text.to_owned(), intent, cx)
             .gap(px(8.0))
@@ -686,7 +749,7 @@ fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
     };
     let actions = div()
         .flex()
-        .flex_col()
+        .flex_wrap()
         .items_start()
         .gap(px(8.0))
         .children(copy)
@@ -707,17 +770,19 @@ fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
             )
             .text_color(theme::lava()),
         );
-    framed(div())
+    div()
         .flex()
         .items_start()
+        .gap(px(16.0))
         .child(code(&invite.link))
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
-                .child(titled(tr!("Add a phone"), expiry))
+                .child(quiet(expiry))
                 .children(
                     invite_addresses(&invite.link)
                         .map(|address| mono(address.to_owned(), 12.0).text_color(theme::quiet())),
@@ -727,7 +792,61 @@ fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn adders(shell: &Shell, invite: Option<&PhoneInvite>, cx: &mut Context<Shell>) -> AnyElement {
+pub fn phone_dialog(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    orbist_trace::skip!("Renders the Add a phone dialog from the current invitation");
+    if shell.pages.menu.as_deref() != Some(crate::pages::PHONE_DIALOG) {
+        return None;
+    }
+    let invite = shell.sources().devices().invite;
+    let body = match &invite {
+        Some(invite) => invitation(invite, cx),
+        None => div()
+            .text_size(size_of(13.0))
+            .text_color(theme::quiet())
+            .child(tr!("Preparing the invitation…"))
+            .into_any_element(),
+    };
+    let panel = control("add-phone-dialog", Role::Dialog, tr!("Add a phone: dialog"))
+        .w(px(480.0))
+        .max_w_full()
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .p(px(20.0))
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .bg(theme::raised())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(size_of(16.0))
+                        .child(tr!("Add a phone")),
+                )
+                .child(outline(
+                    tr!("Close"),
+                    tr!("Close"),
+                    Intent::Menu(crate::pages::PHONE_DIALOG.to_owned()),
+                    cx,
+                )),
+        )
+        .child(body);
+    Some(
+        super::super::search_panel::scrim()
+            .items_center()
+            .occlude()
+            .child(panel)
+            .into_any_element(),
+    )
+}
+
+fn adders(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders the add tiles; their actions dispatch traced intents");
     let full = |resource, cx: &mut Context<Shell>| {
         let message = if resource == orbist_protocol::cloud::Resource::Phones {
             tr!("Phone limit reached")
@@ -743,15 +862,13 @@ fn adders(shell: &Shell, invite: Option<&PhoneInvite>, cx: &mut Context<Shell>) 
         .child(tr!("View account limits"))
         .into_any_element()
     };
-    let phone = match invite {
-        None if super::cloud::full(shell, orbist_protocol::cloud::Resource::Phones) => {
-            full(orbist_protocol::cloud::Resource::Phones, cx)
-        }
-        Some(invite) => invitation(invite, cx),
-        None => tile(tr!("Add a phone"), Intent::InvitePhone, cx)
+    let phone = if super::cloud::full(shell, orbist_protocol::cloud::Resource::Phones) {
+        full(orbist_protocol::cloud::Resource::Phones, cx)
+    } else {
+        tile(tr!("Add a phone"), Intent::InvitePhone, cx)
             .child(code("orbist://join"))
             .child(tr!("Add a phone"))
-            .into_any_element(),
+            .into_any_element()
     };
     div()
         .flex()
@@ -1379,7 +1496,7 @@ pub fn view(
         }
     }
     body.extend(super::fleet::devices(&fleet, cx));
-    body.push(adders(shell, board.invite.as_ref(), cx));
+    body.push(adders(shell, cx));
     body.extend(pairing(&board, cx));
     if !board.connections.is_empty() {
         body.push(section(

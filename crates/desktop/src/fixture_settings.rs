@@ -1022,7 +1022,7 @@ fn models() -> ModelBoard {
         ask_above: "5.00".to_owned(),
         summarize: 0,
         reporting: true,
-        skills: "2 skills".to_owned(),
+        skills: "research-notes (User), release-checklist (Project)".to_owned(),
         route: vec![
             route("Chosen", "claude-sonnet-5-5 on the work account"),
             route("Skipped", "personal account: policy forbids this project"),

@@ -304,6 +304,33 @@ impl FixtureWorkspace {
     }
 
     #[must_use]
+    pub fn crowded() -> Self {
+        orbist_trace::skip!("Builds a fixture with long names for layout checks");
+        let workspace = Self::every_state();
+        {
+            let mut board = workspace.settings_data.devices.borrow_mut();
+            if let Some(device) = board.devices.get_mut(1) {
+                device.name = "m".repeat(60);
+                device.accounts = (1..=5)
+                    .map(|number| format!("Claude · long-account-name-{number}"))
+                    .collect();
+            }
+        }
+        workspace.settings_data.models.borrow_mut().skills = (1..=30)
+            .map(|number| format!("skill-with-a-rather-long-name-{number:02} (User)"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        workspace
+    }
+
+    #[must_use]
+    pub fn without_first_mates(self) -> Self {
+        orbist_trace::skip!("Fixture builder for the empty first mates list");
+        self.settings_data.devices.borrow_mut().mates.clear();
+        self
+    }
+
+    #[must_use]
     pub fn with_cards(cards: Vec<Card>) -> Self {
         Self {
             deck: Some(cards),

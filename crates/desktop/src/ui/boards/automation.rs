@@ -404,6 +404,7 @@ fn form(
     let time = field(tr!("Time"), &shell.forms.time).w(px(110.0));
     let when = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(10.0))
         .child(every)
@@ -413,6 +414,7 @@ fn form(
         .into_any_element();
     let minutes = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(12.0))
         .child(project)
@@ -639,9 +641,9 @@ pub fn rule(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> Option<(Head, Vec<AnyElement>)> {
+    orbist_trace::skip!("Renders the rule page from the saved rule");
     let rule = shell.sources().rules().into_iter().nth(index)?;
     let mut head = Head::new(rule.name.clone(), "");
-    head.back = Some((tr!("Automation"), Intent::Open(SettingsTab::Automation)));
     head.beside = vec![state_dot(&rule), pill(&rule.project)];
     head.actions = vec![
         div()

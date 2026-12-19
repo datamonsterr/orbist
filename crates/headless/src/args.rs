@@ -50,6 +50,8 @@ pub(crate) enum Command {
         #[arg(help = "Witness replica to appoint")]
         #[arg(long, value_name = "NAME=ADDRESS")]
         witness: Option<Peer>,
+        #[arg(long, hide = true)]
+        desktop_started: bool,
     },
     #[command(
         about = "Serve Orbist actions to a coding agent over MCP on stdio; this and the desktop app are how tasks are submitted"

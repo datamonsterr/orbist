@@ -50,7 +50,7 @@ pub(crate) fn sweep_saved(home: &Coordinator, data: &Path) {
     if let Some(days) = setting["days"].as_u64().and_then(|n| u32::try_from(n).ok())
         && let Err(error) = sweep(home, data, days)
     {
-        eprintln!("Cannot apply working-file retention: {error}");
+        orbist_trace::err!("Cannot apply working-file retention: {error}");
     }
 }
 

@@ -2038,7 +2038,7 @@ fn publish_living_spec_outcome(
                 &format!("task-{task}"),
                 &note,
             ) {
-                eprintln!("cannot publish living spec outcome: {error}");
+                orbist_trace::err!("cannot publish living spec outcome: {error}");
             }
         }
     }

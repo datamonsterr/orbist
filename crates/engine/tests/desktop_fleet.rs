@@ -1359,18 +1359,46 @@ fn a_home_move_ships_projects_from_every_workspace() -> TestResult {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_new_process_is_identified_by_its_full_command_line() -> TestResult {
+fn this_process_is_identified_and_a_missing_process_is_not() {
     use orbist_engine::desktop::HostProcesses;
     use orbist_fleet::Processes;
-    for _ in 0..50 {
-        let mut child = Command::new("sleep").arg("60").spawn()?;
-        let identity = HostProcesses.identity(child.id());
-        child.kill()?;
-        child.wait()?;
-        assert_eq!(
-            identity.map(|found| found.command).as_deref(),
-            Some("sleep 60")
-        );
-    }
-    Ok(())
+    let found = HostProcesses.identity(std::process::id());
+    assert!(found.is_some_and(|found| found.command.contains("desktop_fleet")));
+    assert_eq!(HostProcesses.identity(u32::MAX), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_new_process_is_identified_by_its_full_command_line() {
+    use orbist_engine::desktop::HostProcesses;
+    use orbist_fleet::Processes;
+    let wrong = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..16)
+            .map(|_| {
+                scope.spawn(|| {
+                    (0..200)
+                        .filter_map(|_| {
+                            let mut child = Command::new("sleep").arg("60").spawn().expect("spawn");
+                            let found = HostProcesses.identity(child.id());
+                            child.kill().expect("kill");
+                            child.wait().expect("wait");
+                            let command = found.map(|found| found.command);
+                            (command.as_deref() != Some("sleep 60")).then_some(command)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("worker"))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        wrong,
+        [],
+        "{} of 3200 were wrong: {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(6)]
+    );
 }

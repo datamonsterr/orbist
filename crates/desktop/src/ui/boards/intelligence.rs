@@ -595,11 +595,26 @@ pub(super) fn sheet(
                 .into_any_element(),
         );
     }
+    let linkless = login.state == AccountSignInState::Waiting && login.url.is_none();
+    let reason = match login.reason.as_str() {
+        "link_refused" => Some(tr!(
+            "The CLI printed a sign-in link that Orbist refused to open. Run the recovery command in a terminal."
+        )),
+        "link_missing" => Some(tr!(
+            "The CLI did not print a usable sign-in link. Run the recovery command in a terminal, or enter the code if it asks for one."
+        )),
+        _ => None,
+    }
+    .filter(|_| linkless);
+    if let Some(reason) = reason {
+        rows.push(row(reason).child(quiet(reason)).into_any_element());
+    }
     for (name, value) in [
         (tr!("Device code"), login.device_code.as_deref()),
         (
             tr!("Recovery command"),
-            (login.state == AccountSignInState::Failed).then_some(login.recovery.as_str()),
+            (login.state == AccountSignInState::Failed || reason.is_some())
+                .then_some(login.recovery.as_str()),
         ),
         (
             tr!("Install command"),

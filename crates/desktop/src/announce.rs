@@ -24,7 +24,7 @@ fn posted(notice: &Notice, clicked: &Sender<String>) {
                     let _closed = clicked.send(notice.id);
                 }
             }),
-            Err(error) => eprintln!("Cannot show the notification: {error}"),
+            Err(error) => orbist_trace::err!("Cannot show the notification: {error}"),
         }
     });
 }

@@ -139,6 +139,7 @@ enum Task {
 }
 
 fn print_unit(platform: ServicePlatform, arguments: &[String]) -> Result<(), RunError> {
+    orbist_trace::skip!("Prints a generated service unit without running it");
     let platform = match platform {
         ServicePlatform::Linux => Platform::Linux,
         ServicePlatform::Macos => Platform::MacOs,
@@ -146,8 +147,8 @@ fn print_unit(platform: ServicePlatform, arguments: &[String]) -> Result<(), Run
     };
     let program = std::env::current_exe()?.display().to_string();
     let unit = service_unit(platform, &program, arguments);
-    eprintln!("save as {} then run: {}", unit.file, unit.enable);
-    print!("{}", unit.contents);
+    orbist_trace::err!("save as {} then run: {}", unit.file, unit.enable);
+    orbist_trace::out!("{}", unit.contents.trim_end());
     Ok(())
 }
 
@@ -203,6 +204,7 @@ pub(crate) async fn run(
     open_cloud: crate::OpenCloud,
 ) -> Result<(), RunError> {
     orbist_trace::skip!("CLI dispatch that hands off to the traced command handlers");
+    crate::peers::mark_desktop_started(&cli.command);
     let (node, task) = match cli.command {
         Command::Config(options) => return crate::config::run(*options).await.map_err(Into::into),
         Command::OidcSecret {
@@ -235,6 +237,7 @@ pub(crate) async fn run(
             offers,
             standbys,
             witness,
+            desktop_started: _,
         } => (
             node,
             Task::Coordinate {
@@ -316,8 +319,11 @@ async fn start_node(
         "updates": node.update.manifest.is_some(), "phone": node.phone_listen.is_some(),
         "remote": node.remote_listen.is_some());
     let directory = state::directory(node.state.clone(), role)?;
+    if crate::peers::desktop_started() {
+        crate::peers::hold(&directory);
+    }
     if role == "coordinator" {
-        eprintln!(
+        orbist_trace::err!(
             "Starting the coordinator; state directory {}",
             directory.display()
         );
@@ -486,7 +492,7 @@ where
                 tokio::select! {
                     outcome = &mut running => return outcome,
                     result = listener => if let Err(error) = result {
-                        eprintln!("Cannot watch for sleep: {error}");
+                        orbist_trace::err!("Cannot watch for sleep: {error}");
                     }
                 }
                 return running.await;
@@ -626,6 +632,7 @@ fn appoint<T: Transport + 'static>(
     standbys: &[Peer],
     witness: Option<&Peer>,
 ) {
+    orbist_trace::skip!("The coordinator records the appointment after commit");
     if home.lock().authority().is_none() {
         return;
     }
@@ -634,7 +641,7 @@ fn appoint<T: Transport + 'static>(
         if !replica.topology().data_voters.contains(&standby.name)
             && let Err(error) = replica.readmit(&standby.name, peers)
         {
-            eprintln!("standby {}: {error}", standby.name);
+            orbist_trace::err!("standby {}: {error}", standby.name);
         }
     }
     if let Some(witness) = witness {
@@ -642,7 +649,7 @@ fn appoint<T: Transport + 'static>(
         if replica.topology().witness.is_none()
             && let Err(error) = replica.appoint_witness(&witness.name, peers)
         {
-            eprintln!("witness {}: {error}", witness.name);
+            orbist_trace::err!("witness {}: {error}", witness.name);
         }
     }
 }
@@ -658,9 +665,10 @@ fn replicated(home: &Link, standbys: &[Peer], witness: Option<&Peer>) -> bool {
 }
 
 fn announce(home: &Link, standbys: &[Peer], witness: Option<&Peer>) -> bool {
+    orbist_trace::skip!("Prints the listening address for operators");
     let ready = replicated(home, standbys, witness);
     if ready {
-        println!("replicated");
+        orbist_trace::out!("replicated");
     }
     ready
 }
@@ -690,9 +698,9 @@ async fn beat<T: Transport + 'static>(
         };
         (watch, peers, announced) = (kept, returned, told);
         match tick {
-            Ok(Tick::Elected(generation)) => println!("leading generation {generation}"),
+            Ok(Tick::Elected(generation)) => orbist_trace::out!("leading generation {generation}"),
             Ok(_) => {}
-            Err(error) => eprintln!("replica tick: {error}"),
+            Err(error) => orbist_trace::err!("replica tick: {error}"),
         }
     }
 }
@@ -797,7 +805,7 @@ async fn confirm_authority<T: Transport + 'static>(
         if replica.authority().is_some()
             && let Err(error) = replica.replicate(&mut peers)
         {
-            eprintln!("{error}");
+            orbist_trace::err!("{error}");
         }
         drop(replica);
         link.confirm(&peers);
@@ -900,9 +908,9 @@ where
                 &mut service,
             )
             .await?;
-            println!("listening {}", transport.local_address());
+            orbist_trace::out!("listening {}", transport.local_address());
             orbist_trace::event!("fleet.following", "generation": generation);
-            println!("following generation {generation}");
+            orbist_trace::out!("following generation {generation}");
             let replication =
                 serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others));
             let outcome = tokio::select! {
@@ -950,6 +958,29 @@ where
     }
 }
 
+fn shutdown_allowed(request: &LocalRequest, home: &Coordinator, service: &Service) -> bool {
+    use orbist_engine::desktop::runs;
+    orbist_trace::skip!("The restartable check records each idle decision");
+    match request {
+        LocalRequest::Shutdown => true,
+        LocalRequest::ShutdownIfIdle { watching } => {
+            let states = runs(home)
+                .ok()
+                .map(|runs| runs.into_iter().map(|run| run.state).collect::<Vec<_>>());
+            crate::peers::restartable(
+                (crate::peers::desktop_started(), crate::peers::locked()),
+                service.signing_in(),
+                (
+                    crate::peers::attached(),
+                    usize::try_from(*watching).unwrap_or(usize::MAX),
+                ),
+                states.as_deref(),
+            )
+        }
+        _ => false,
+    }
+}
+
 async fn elected(
     replica: &Link,
     home: &mut Coordinator,
@@ -985,7 +1016,7 @@ async fn elected(
             ()=tokio::time::sleep(ELECTION_POLL)=>{}
             Some(job)=phone::next(phones)=>job(home,service),
             Some((request,reply,caller,completion))=calls.recv()=> {
-                if request == LocalRequest::Shutdown && caller.origin() == "local" {
+                if caller.origin() == "local" && shutdown_allowed(&request, home, service) {
                     local::acknowledge_shutdown(reply, completion).await;
                     return None;
                 }
@@ -1090,7 +1121,7 @@ async fn desktop(command: Command) -> Result<(), RunError> {
             ask_local(state, LocalRequest::ForgetDesktop { fingerprint }).await
         }
         Command::RemoteKey { state } => {
-            println!("{}", remote::fingerprint(&state)?);
+            orbist_trace::out!("{}", remote::fingerprint(&state)?);
             Ok(())
         }
         Command::RemoteJoin {
@@ -1144,9 +1175,10 @@ async fn desktop(command: Command) -> Result<(), RunError> {
 }
 
 async fn ask_local(state: Option<PathBuf>, request: LocalRequest) -> Result<(), RunError> {
+    orbist_trace::skip!("The service records the request and its result");
     let directory = state::directory(state, "coordinator")?;
     match local::call(&directory, &request).await? {
-        LocalReply::Output(output) => println!("{output}"),
+        LocalReply::Output(output) => orbist_trace::out!("{output}"),
         LocalReply::Refused { reason } => return Err(io::Error::other(reason).into()),
         _ => {}
     }
@@ -1161,10 +1193,11 @@ fn issue_offers(coordinator: &mut Coordinator, offers: Vec<Offer>) -> Result<(),
             .issue_offer_to(&offer.name, offer.role, expires_at, offer.pin)?
             .to_token()?;
         orbist_trace::event!("pairing.offer_issued", "device": offer.name.as_str());
-        println!("offer {} {token}", offer.name);
-        println!(
+        orbist_trace::out!("offer {} {token}", offer.name);
+        orbist_trace::out!(
             "join {0}: orbist --headless worker{1} --name {0} --join -",
-            offer.name, offer.worker_flags
+            offer.name,
+            offer.worker_flags
         );
     }
     Ok(())
@@ -1180,12 +1213,12 @@ async fn coordinate_heartbeat<T: Transport>(
 ) {
     orbist_trace::skip!("Frequent coordinator heartbeat tick");
     if let Err(error) = orbist_engine::desktop::resume_pools(coordinator, now().0 / 1000) {
-        eprintln!("cannot resume held account turns: {error}");
+        orbist_trace::err!("cannot resume held account turns: {error}");
     }
     if let Some(updater) = &agents.updater
         && let Err(error) = updater.lead_workers(coordinator, workers)
     {
-        eprintln!("cannot ask the workers to update: {error}");
+        orbist_trace::err!("cannot ask the workers to update: {error}");
     }
     if !standbys.is_empty() {
         pin(transport, standbys, pins).await;
@@ -1276,7 +1309,7 @@ async fn coordinate<T: Transport>(
     let pairing =
         pairing::listen(directory, transport.local_address(), agents.pairing.clone()).await?;
     let mut joining = std::pin::pin!(pairing::next(pairing.as_ref()));
-    println!("listening {}", transport.local_address());
+    orbist_trace::out!("listening {}", transport.local_address());
     let mut accepting = std::pin::pin!(transport.accept());
     let mut beat = tokio::time::interval(HEARTBEAT_INTERVAL);
     let mut workers = Workers::default();
@@ -1294,10 +1327,10 @@ async fn coordinate<T: Transport>(
                     Ok(connection) => {
                         session(&mut coordinator, &mut contacts, connection, replica).await?;
                         if let Err(error) = execution::record_reported(&mut coordinator) {
-                            eprintln!("cannot record what a device found: {error}");
+                            orbist_trace::err!("cannot record what a device found: {error}");
                         }
                     }
-                    Err(error) => eprintln!("{error}"),
+                    Err(error) => orbist_trace::err!("{error}"),
                 }
             }
             Some(job) = phone::next(&mut phones) => {
@@ -1307,7 +1340,7 @@ async fn coordinate<T: Transport>(
                 reply.send(enroll::handle_wire_request(&mut coordinator, request, now())).ok();
             }
             Some((request, reply, caller, completion)) = calls.recv() => {
-                if request == LocalRequest::Shutdown {
+                if caller.origin() == "local" && shutdown_allowed(&request, &coordinator, &service) {
                     local::acknowledge_shutdown(reply, completion).await;
                     return Ok(());
                 }
@@ -1323,7 +1356,7 @@ async fn coordinate<T: Transport>(
                     .reach(directory, &coordinator, &callers, &mut service, Some(&request))
                     .await
                 {
-                    eprintln!("remote: cannot listen: {error}");
+                    orbist_trace::err!("remote: cannot listen: {error}");
                 }
                 service.handle_as(&mut coordinator, request, reply, &caller);
                 continue;
@@ -1372,16 +1405,16 @@ async fn session<C: Connection>(
     };
     match tokio::time::timeout(SESSION_TIMEOUT, exchange).await {
         Ok(Ok(()) | Err(SessionError::Net(NetError::Closed))) => {
-            println!("session {name}: ok");
+            orbist_trace::out!("session {name}: ok");
         }
         Ok(Err(error)) => {
             orbist_trace::event!("fleet.session_error", "refused": matches!(error, SessionError::Refused(_)));
-            println!("session {name}: {error}");
+            orbist_trace::out!("session {name}: {error}");
             contacts.failed(&node, now().0, error.to_string());
         }
         Err(_) => {
             orbist_trace::event!("fleet.session_timeout");
-            println!("session {name}: {}", NetError::TimedOut);
+            orbist_trace::out!("session {name}: {}", NetError::TimedOut);
             contacts.failed(&node, now().0, NetError::TimedOut.to_string());
         }
     }
@@ -1441,7 +1474,7 @@ async fn follow_orders<T: Transport>(
             );
             device.report_control(order.id, followed.failure);
             if let Err(error) = device.sync(transport).await {
-                eprintln!("cannot report the version: {error}");
+                orbist_trace::err!("cannot report the version: {error}");
             }
             if let Some(updater) = updater.filter(|_| followed.restart) {
                 updater.relaunch();
@@ -1454,7 +1487,7 @@ async fn follow_orders<T: Transport>(
                 .then(|| "restart is not configured on this computer".to_owned());
             device.report_control(order.id, failure);
             if let Err(error) = device.sync(transport).await {
-                eprintln!("cannot report the restart: {error}");
+                orbist_trace::err!("cannot report the restart: {error}");
             }
             if let Some(updater) = updater {
                 updater.relaunch();
@@ -1467,14 +1500,14 @@ async fn follow_orders<T: Transport>(
             let outcome = format!("reclaimed:{}:{}", result.bytes, result.skipped.len());
             device.report_control_outcome(order.id, None, Some(outcome));
             if let Err(error) = device.sync(transport).await {
-                eprintln!("cannot report reclaim outcome: {error}");
+                orbist_trace::err!("cannot report reclaim outcome: {error}");
             }
         }
         DeviceControl::LimitConcurrency { limit } => {
             orbist_trace::event!("worker.control_limit", "limit": limit);
             device.report_control_outcome(order.id, None, Some(format!("limit:{limit}")));
             if let Err(error) = device.sync(transport).await {
-                eprintln!("cannot report concurrency limit: {error}");
+                orbist_trace::err!("cannot report concurrency limit: {error}");
             }
         }
     }
@@ -1625,7 +1658,7 @@ async fn work<T: Transport>(
             Ok(()) => {
                 connection("connected");
                 if !enrolled {
-                    println!("enrolled");
+                    orbist_trace::out!("enrolled");
                     enrolled = true;
                 }
                 if once {
@@ -1653,7 +1686,7 @@ async fn work<T: Transport>(
                 {
                     return Err(error.into());
                 }
-                eprintln!("{error}");
+                orbist_trace::err!("{error}");
             }
         }
         tokio::time::sleep(crate::status::beat_interval(HEARTBEAT_INTERVAL)).await;
@@ -1697,7 +1730,7 @@ async fn listen_enrollment(
     let identity = remote::keyed(&pin, "home");
     let transport =
         Arc::new(KeyedTransport::bind(Direct, identity, key, Roster::default(), address).await?);
-    println!("enroll {}", transport.local_address());
+    orbist_trace::out!("enroll {}", transport.local_address());
     let (sender, receiver) = tokio::sync::mpsc::channel::<EnrollCall>(32);
     tokio::spawn(async move {
         loop {
@@ -1726,7 +1759,7 @@ async fn listen_enrollment(
                     });
                 }
                 Err(error) => {
-                    eprintln!("enroll: {error}");
+                    orbist_trace::err!("enroll: {error}");
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             }
@@ -1761,7 +1794,7 @@ async fn finish_enroll<C: Connection>(
             )
             .await
             .map_err(io::Error::other)?;
-            println!(
+            orbist_trace::out!(
                 "{}",
                 serde_json::to_string(&serde_json::json!({
                     "request_id": state.request_id,
@@ -1806,7 +1839,7 @@ async fn finish_enroll<C: Connection>(
                     serde_json::to_value(&response).map_err(io::Error::other)?
                 }
             };
-            println!(
+            orbist_trace::out!(
                 "{}",
                 serde_json::to_string(&output).map_err(io::Error::other)?
             );
@@ -1955,6 +1988,6 @@ fn run_retire(action: RetireAction) -> Result<(), RunError> {
             serde_json::to_string(&receipt).map_err(io::Error::other)?
         }
     };
-    println!("{output}");
+    orbist_trace::out!("{output}");
     Ok(())
 }

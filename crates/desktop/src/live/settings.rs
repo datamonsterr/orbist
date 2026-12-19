@@ -39,8 +39,9 @@ const MATE_SLOT: &str = "mate";
 const TASK_KINDS: [&str; 5] = ["Plan", "Build", "Fix", "Research", "Review"];
 
 fn report<T: Default, E: std::fmt::Display>(outcome: Result<T, E>, doing: &str) -> T {
+    orbist_trace::skip!("Console fallback; the failing action records its own outcome");
     outcome.unwrap_or_else(|error| {
-        eprintln!("Cannot {doing}: {error}");
+        orbist_trace::err!("Cannot {doing}: {error}");
         T::default()
     })
 }
@@ -382,7 +383,7 @@ impl Home {
         let standing = match standing {
             Ok(standing) => standing,
             Err(error) => {
-                eprintln!("Cannot read the allowance: {error}");
+                orbist_trace::err!("Cannot read the allowance: {error}");
                 return Meter::default();
             }
         };
@@ -3833,7 +3834,7 @@ impl AutomationSource for Home {
         let service = match work::service_report(&self.coordinator(), platform) {
             Ok(service) => service,
             Err(error) => {
-                eprintln!("Cannot read background service report: {error}");
+                orbist_trace::err!("Cannot read background service report: {error}");
                 return None;
             }
         };

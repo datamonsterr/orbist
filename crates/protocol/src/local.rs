@@ -13,6 +13,9 @@ use serde_json::Value;
 
 use crate::{Command, Role};
 
+pub const RESTART_DEFERRED: &str = "service restart deferred";
+pub const NOT_DESKTOP_STARTED: &str = "service was not started by the desktop";
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BrowserAction {
     Frame,
@@ -232,6 +235,9 @@ pub enum LocalRequest {
     Status,
     Watch,
     Shutdown,
+    ShutdownIfIdle {
+        watching: u32,
+    },
     Keyed {
         key: String,
         request: Box<LocalRequest>,
@@ -1017,6 +1023,8 @@ pub struct AccountSignInView {
     pub install: String,
     #[serde(default)]
     pub existing: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -38,12 +38,13 @@ impl Announcement {
 
 impl Drop for Announcement {
     fn drop(&mut self) {
+        orbist_trace::skip!("Cleanup during teardown cannot report an outcome");
         let gone = self
             .daemon
             .unregister(&self.name)
             .and_then(|_| self.daemon.shutdown().map(drop));
         if let Err(error) = gone {
-            eprintln!("phone: cannot stop the nearby announcement: {error}");
+            orbist_trace::err!("phone: cannot stop the nearby announcement: {error}");
         }
     }
 }

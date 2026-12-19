@@ -272,7 +272,7 @@ impl Service {
                 .await
                 {
                     orbist_trace::event!("recovery.suspend_unavailable");
-                    eprintln!("Cannot watch for sleep: {error}");
+                    orbist_trace::err!("Cannot watch for sleep: {error}");
                 }
             });
         }
@@ -284,12 +284,12 @@ impl Service {
             let recovered = desktop::recover_runs(home, setup);
             orbist_trace::event!("service.recovery", "success": recovered.is_ok());
             if let Err(error) = recovered {
-                eprintln!("cannot recover the runs: {error}");
+                orbist_trace::err!("cannot recover the runs: {error}");
             } else {
                 cloud.sample_health(home, 0);
             }
             if let Err(error) = adopt_selection(home) {
-                eprintln!("cannot carry the selected conversation over: {error}");
+                orbist_trace::err!("cannot carry the selected conversation over: {error}");
             }
         }
         let mut recovery = view::Recovery::default();
@@ -452,7 +452,7 @@ impl Service {
             let settings = execution::disclosure::UsageLog::settings(&self.data);
             let mut sink = execution::disclosure::UsageLog(self.data.clone());
             if let Err(error) = phone::diagnostics::flush(home, &settings, &scrubber, &mut sink) {
-                eprintln!("Cannot flush phone diagnostics: {error}");
+                orbist_trace::err!("Cannot flush phone diagnostics: {error}");
             }
         }
     }
@@ -505,6 +505,15 @@ impl Service {
         self.views.subscribe()
     }
 
+    pub(crate) fn signing_in(&self) -> bool {
+        orbist_trace::skip!("Read-only check of open sign-ins for the idle check");
+        self.sign_ins
+            .views()
+            .into_iter()
+            .chain(self.forges.views())
+            .any(|view| view.state == orbist_protocol::AccountSignInState::Waiting)
+    }
+
     fn setup(&self) -> Setup<'_> {
         Setup {
             data: &self.data,
@@ -523,7 +532,7 @@ impl Service {
                 let prefix = format!("{task}/");
                 self.waiting.retain(|id, _| !id.starts_with(&prefix));
                 if let Err(error) = execution::request_stop(&mut desktop::Journal(home), task) {
-                    eprintln!("cannot record revocation: {error}");
+                    orbist_trace::err!("cannot record revocation: {error}");
                 }
             }
         }
@@ -540,7 +549,7 @@ impl Service {
         }
         let orders = desktop::prepare_runs(home, self.setup()).unwrap_or_else(|error| {
             orbist_trace::event!("service.prepare_error");
-            eprintln!("cannot start the runs: {error}");
+            orbist_trace::err!("cannot start the runs: {error}");
             Vec::new()
         });
         for mut order in orders {
@@ -594,7 +603,7 @@ impl Service {
         }
         if let Err(reason) = self.cloud.poll_inventory(home, &self.data) {
             orbist_trace::event!("inventory.paused");
-            eprintln!("Inventory paused. {reason}");
+            orbist_trace::err!("Inventory paused. {reason}");
         }
         cloud::Runtime::sync_remote_health(home);
         self.probes.finish(home);
@@ -690,7 +699,7 @@ impl Service {
             {
                 if let Err(error) = home.finish_home_move(&mut moving) {
                     orbist_trace::event!("fleet.home_move_finish_failed");
-                    eprintln!("cannot finish home move: {error}");
+                    orbist_trace::err!("cannot finish home move: {error}");
                 }
             } else if moving.source == local_name && home.authority_generation().is_some() {
                 let Ok(projects) = desktop::fleet::home_move_projects(home) else {
@@ -698,7 +707,7 @@ impl Service {
                 };
                 if let Err(error) = home.advance_home_move(&moving.id, &projects, now) {
                     orbist_trace::event!("fleet.home_move_step_failed");
-                    eprintln!("home move interrupted: {error}");
+                    orbist_trace::err!("home move interrupted: {error}");
                 }
             }
         }
@@ -719,7 +728,7 @@ impl Service {
             }
             Err(error) => {
                 orbist_trace::event!("service.view_error");
-                eprintln!("cannot read the view: {error}");
+                orbist_trace::err!("cannot read the view: {error}");
             }
         }
     }
@@ -743,12 +752,12 @@ impl Service {
                     orbist_trace::event!("recovery.capture_failed", "count": failures.len());
                 }
                 for failure in failures {
-                    eprintln!("cannot keep a recoverable copy of {failure}");
+                    orbist_trace::err!("cannot keep a recoverable copy of {failure}");
                 }
             }
             Err(error) => {
                 orbist_trace::event!("recovery.capture_error");
-                eprintln!("cannot keep recoverable copies: {error}");
+                orbist_trace::err!("cannot keep recoverable copies: {error}");
             }
         }
     }
@@ -857,7 +866,7 @@ impl Service {
                     if execution::record_system1(&mut desktop::Journal(home), &entry.0, &entry.1)
                         .is_err()
                     {
-                        eprintln!("cannot record System 1 usage");
+                        orbist_trace::err!("cannot record System 1 usage");
                     }
                 }
                 self.interrupt_approvals(&task);
@@ -869,7 +878,7 @@ impl Service {
         };
         if let Err(error) = recorded {
             orbist_trace::event!("service.report_error");
-            eprintln!("cannot record the run: {error}");
+            orbist_trace::err!("cannot record the run: {error}");
         }
     }
 
@@ -1382,6 +1391,11 @@ impl Service {
                 |error| refused(&error),
                 |view| LocalReply::View(Box::new(view)),
             ),
+            LocalRequest::ShutdownIfIdle { .. } => refused(&if crate::peers::desktop_started() {
+                orbist_protocol::local::RESTART_DEFERRED
+            } else {
+                orbist_protocol::local::NOT_DESKTOP_STARTED
+            }),
             request => settings::answer(home, &self.data, request),
         }
     }
@@ -1734,9 +1748,9 @@ fn apply_quota_results(home: &mut Coordinator, results: Vec<QuotaResult>, now: u
                     Ok(snapshot.reading),
                     now,
                 ) {
-                    eprintln!("cannot record quota reading: {error}");
+                    orbist_trace::err!("cannot record quota reading: {error}");
                 } else if let Err(error) = sync_window(home, harness, &account, now) {
-                    eprintln!("cannot record quota window: {error}");
+                    orbist_trace::err!("cannot record quota window: {error}");
                 }
                 if !snapshot.models.is_empty()
                     && let Err(error) = execution::refresh_models(
@@ -1745,7 +1759,7 @@ fn apply_quota_results(home: &mut Coordinator, results: Vec<QuotaResult>, now: u
                         &snapshot.models,
                     )
                 {
-                    eprintln!("cannot record model listing: {error}");
+                    orbist_trace::err!("cannot record model listing: {error}");
                 }
             }
             Err(reason) => {
@@ -1755,7 +1769,7 @@ fn apply_quota_results(home: &mut Coordinator, results: Vec<QuotaResult>, now: u
                     Err(&reason),
                     now,
                 ) {
-                    eprintln!("cannot record quota failure: {error}");
+                    orbist_trace::err!("cannot record quota failure: {error}");
                 }
             }
         }

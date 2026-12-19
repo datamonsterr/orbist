@@ -101,6 +101,10 @@ The Linux, WSL and Windows installers ask for a channel and default to stable. P
 | Linux / WSL (headless) | `curl -fsSL https://orbister.github.io/orbist/install.sh \| sh -s -- --headless --yes` |
 | Windows (PowerShell 5.1+) | `irm https://orbister.github.io/orbist/install.ps1 \| iex` |
 
+The Linux desktop installer checks the staged binary with `--version` before replacing Orbist. If libraries are missing, run the suggested package command or use `--headless` on servers. Desktop installs add an application menu entry and icon except on WSL without a display.
+
+When the install directory is missing from `PATH`, the Unix installer offers to update bash, zsh or fish. Pass `--modify-path` to accept or `--no-modify-path` to decline. With `--yes` or no terminal it prints the command and leaves shell files alone. Preview with `--dry-run`. `orbist uninstall` removes the marked block and unchanged menu files.
+
 Packages are on [GitHub Releases](https://github.com/orbister/orbist/releases): `.deb` (`sudo apt install ./orbist-*.deb`), `.dmg` for macOS and a per-user `.exe` installer for Windows. Builds are unsigned for now: on macOS right-click Orbist and choose Open; Windows SmartScreen may warn. The desktop checks for updates every six hours and offers them from a banner; pick Stable or Nightly in Settings.
 
 ### Mobile sample (iOS & Android)

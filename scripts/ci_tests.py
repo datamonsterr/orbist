@@ -72,7 +72,7 @@ SUITES = {
             n01_desktop n04_context store
         """,
         "orbist-system1": "lib:orbist_system1 i03_system1 n03_system1 n07_system1",
-        "orbist-trace": "lib:orbist_trace events file",
+        "orbist-trace": "lib:orbist_trace closed_output events file",
         "xtask": """
             bin:xtask n08_installers n08_mobile n08_pages n08_release r01_reuse r02_gates
         """,

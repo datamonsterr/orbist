@@ -79,6 +79,7 @@ pub(crate) fn listen(
     directory: &Path,
     views: impl Into<Option<watch::Receiver<LocalView>>>,
 ) -> io::Result<(mpsc::Sender<Call>, mpsc::Receiver<Call>)> {
+    orbist_trace::skip!("Connection handling records each accepted request");
     let views = views.into();
     let listener = platform::Listener::bind(directory)?;
     let (calls, received) = mpsc::channel(QUEUE);
@@ -94,7 +95,7 @@ pub(crate) fn listen(
                     tokio::spawn(serve(stream, calls.clone(), views.clone()));
                 }
                 Err(error) => {
-                    eprintln!("local api: {error}");
+                    orbist_trace::err!("local api: {error}");
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                 }
             }
@@ -160,6 +161,7 @@ async fn serve(
         if request == LocalRequest::Watch
             && let Some(views) = &mut views
         {
+            let _present = crate::peers::local();
             loop {
                 let view = views.borrow_and_update().clone();
                 if confirm_output(&calls, view.fleet.authority, Caller::owner())
@@ -175,9 +177,12 @@ async fn serve(
             }
         }
         let (reply, replied) = oneshot::channel();
-        let (written, completion) = (request == LocalRequest::Shutdown)
-            .then(oneshot::channel)
-            .unzip();
+        let (written, completion) = matches!(
+            request,
+            LocalRequest::Shutdown | LocalRequest::ShutdownIfIdle { .. }
+        )
+        .then(oneshot::channel)
+        .unzip();
         let call = (request, reply, Caller::owner(), completion);
         let Some(reply) = dispatch(&calls, call, replied).await else {
             return;

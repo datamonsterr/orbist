@@ -152,7 +152,7 @@ fn live_newer_store_shows_recovery_and_holds_work(cx: &mut TestAppContext) {
             Ok(service::Found {
                 directory: folder.clone(),
                 fallback: launched.fallback,
-                remote: false,
+                kind: service::ServiceKind::External,
             })
         }),
     )

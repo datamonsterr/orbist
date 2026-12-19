@@ -100,7 +100,7 @@ fn window_home(desk: &Path, programs: &Path) -> Rc<Home> {
             Ok(Found {
                 directory: data.clone(),
                 fallback: None,
-                remote: false,
+                kind: service::ServiceKind::External,
             })
         }),
     )

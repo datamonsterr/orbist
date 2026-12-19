@@ -14,8 +14,9 @@ use std::{
 use anyhow::Context as _;
 
 use super::link;
-pub use super::link::Found;
+pub use super::link::{Found, ServiceKind};
 
+const DESKTOP_STARTED: &str = "--desktop-started";
 const PATIENCE: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(50);
 const LOOPBACK: &[&str] = &["--node", "loopback", "--tailnet", "local", "--port", "0"];
@@ -160,7 +161,7 @@ pub fn launch(
                 if let Err(error) = kept
                     && error.kind() != io::ErrorKind::NotFound
                 {
-                    eprintln!("Cannot note how the service started: {error}");
+                    orbist_trace::err!("Cannot note how the service started: {error}");
                 }
                 return Ok(Launched {
                     started: Some(id),
@@ -173,7 +174,7 @@ pub fn launch(
                     "node": node_label(node),
                     "error": error.downcast_ref::<io::Error>().map(|e| e.kind().to_string())
                 );
-                eprintln!("Cannot start the service: {error:#}");
+                orbist_trace::err!("Cannot start the service: {error:#}");
                 failure.get_or_insert(error);
             }
         }
@@ -187,6 +188,18 @@ pub fn find_or_start(folder: &Path) -> anyhow::Result<Found> {
 }
 
 pub fn find_or_start_with(program: &Path, folder: &Path) -> anyhow::Result<Found> {
+    let debug = orbist_trace::enabled();
+    let prefix = |mode| {
+        let mut args = vec!["--headless"];
+        if debug {
+            args.push("--debug");
+        }
+        args.push(mode);
+        if mode == "coordinator" {
+            args.push(DESKTOP_STARTED);
+        }
+        args
+    };
     if orbist_headless::joined_home(folder) {
         if let Some(directory) = installed_state()
             .filter(|host| link::answers(host) && orbist_headless::linked_to(folder, host))
@@ -195,16 +208,16 @@ pub fn find_or_start_with(program: &Path, folder: &Path) -> anyhow::Result<Found
             return Ok(Found {
                 directory,
                 fallback: None,
-                remote: false,
+                kind: ServiceKind::External,
             });
         }
-        orbist_trace::event!("service.launch", "mode": "remote");
+        orbist_trace::event!("service.launch", "debug": debug, "mode": "remote");
         link::stop(&link::socket_in(folder));
-        launch(program, &["--headless", "remote"], folder, &[&[]], &[])?;
+        launch(program, &prefix("remote"), folder, &[&[]], &[])?;
         return Ok(Found {
             directory: folder.to_owned(),
             fallback: None,
-            remote: true,
+            kind: ServiceKind::Remote,
         });
     }
     let carried = folder.join("home.redb").exists() || folder.join("orbist.redb").exists();
@@ -217,14 +230,14 @@ pub fn find_or_start_with(program: &Path, folder: &Path) -> anyhow::Result<Found
         return Ok(Found {
             directory: installed,
             fallback: None,
-            remote: false,
+            kind: ServiceKind::External,
         });
     }
     let embedded = folder.join("tailscale.json").exists() || env::var_os("TS_AUTH_KEY").is_some();
-    orbist_trace::event!("service.launch", "mode": "coordinator", "embedded": embedded);
+    orbist_trace::event!("service.launch", "debug": debug, "mode": "coordinator", "embedded": embedded);
     let launched = launch(
         program,
-        &["--headless", "coordinator"],
+        &prefix("coordinator"),
         folder,
         &nodes(embedded, orbist_net::system_socket().is_some()),
         &[],
@@ -232,6 +245,12 @@ pub fn find_or_start_with(program: &Path, folder: &Path) -> anyhow::Result<Found
     Ok(Found {
         directory: folder.to_owned(),
         fallback: launched.fallback,
-        remote: false,
+        kind: if installed_state().as_deref() == Some(folder) {
+            ServiceKind::External
+        } else if launched.started.is_some() {
+            ServiceKind::Started
+        } else {
+            ServiceKind::Existing
+        },
     })
 }

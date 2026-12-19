@@ -121,6 +121,7 @@ async fn accept(listener: TcpListener, acceptor: TlsAcceptor, shared: Shared, pi
                 last_replies,
             };
             orbist_trace::event!("phone.connected");
+            let _present = crate::peers::remote();
             orbist_mobile::serve_connection(stream, acceptor, backend).await;
             orbist_trace::event!("phone.disconnected");
         });

@@ -39,10 +39,23 @@ impl Drop for Service {
 }
 
 fn start(folder: &Path, programs: &Path) -> Option<Service> {
+    launched(folder, programs, true)
+}
+
+fn start_by_hand(folder: &Path, programs: &Path) -> Option<Service> {
+    launched(folder, programs, false)
+}
+
+fn launched(folder: &Path, programs: &Path, marked: bool) -> Option<Service> {
     let programs = programs.to_string_lossy();
+    let prefix: &[&str] = if marked {
+        &["--headless", "coordinator", "--desktop-started"]
+    } else {
+        &["--headless", "coordinator"]
+    };
     service::launch(
         Path::new(env!("CARGO_BIN_EXE_orbist")),
-        &["--headless", "coordinator"],
+        prefix,
         folder,
         &service::nodes(false, false),
         &["--confine-programs", &programs],
@@ -180,6 +193,7 @@ fn start_debug(folder: &Path, programs: &Path, traces: &Path) -> Service {
             "--debug",
             "--headless",
             "coordinator",
+            "--desktop-started",
             "--node",
             "loopback",
             "--tailnet",
@@ -216,10 +230,14 @@ fn start_debug(folder: &Path, programs: &Path, traces: &Path) -> Service {
 fn run_debug_child(directory: &Path) -> anyhow::Result<()> {
     let _guard = orbist_trace::start("desktop")?;
     let home = Home::connect(directory, directory)?;
+    exercise_turn(&home)
+}
+
+fn exercise_turn(home: &Rc<Home>) -> anyhow::Result<()> {
     home.settle();
-    let workspace = LiveWorkspace::new(Rc::clone(&home));
+    let workspace = LiveWorkspace::new(Rc::clone(home));
     assert!(workspace.ask("global", "test from the window"));
-    let asked = until(&home, |workspace| {
+    let asked = until(home, |workspace| {
         workspace
             .deck("global")
             .iter()
@@ -228,7 +246,7 @@ fn run_debug_child(directory: &Path) -> anyhow::Result<()> {
     asked
         .decide(&asked.deck("global")[0], "Allow once", false)
         .map_err(anyhow::Error::msg)?;
-    until(&home, |workspace| {
+    until(home, |workspace| {
         workspace.first_mates()[0].crew[0].state == CrewState::Landed
     });
     Ok(())
@@ -314,5 +332,145 @@ fn debug_window_gets_trace_off_from_non_debug_service() -> anyhow::Result<()> {
     assert!(!rows.iter().any(|row| row["event"] == "chat.assistant"));
     assert!(!rows.iter().any(|row| row["event"] == "service.request"));
     assert_eq!(rows.last().expect("trace closed")["event"], "process.exit");
+    Ok(())
+}
+
+const SUPERVISED: &str = "ORBIST_TEST_SUPERVISED";
+
+fn supervised_child(root: &Path) -> anyhow::Result<()> {
+    let data = root.join("data");
+    let program = root.join("launch");
+    let scenario = std::env::var("ORBIST_TEST_SCENARIO")?;
+    let _guard = (scenario != "plain")
+        .then(|| orbist_trace::start("desktop"))
+        .transpose()?;
+    let folder = data.clone();
+    let home = Home::supervised(
+        &data,
+        Box::new(move || service::find_or_start_with(&program, &folder)),
+    )?;
+    home.settle();
+    if matches!(scenario.as_str(), "busy" | "installed" | "hand") {
+        let notice = until(&home, |workspace| {
+            workspace
+                .service()
+                .is_some_and(|notice| notice.text.contains("tracing is off"))
+        })
+        .service()
+        .expect("service notice");
+        assert_eq!(notice.retry, scenario == "busy");
+        if scenario == "busy" {
+            assert_ne!(notice.pauses, [] as [String; 0]);
+        } else {
+            assert!(notice.text.contains("On the host"));
+        }
+        return Ok(());
+    }
+    if scenario == "idle" {
+        until(&home, |workspace| {
+            root.join("starts").exists() && workspace.connected()
+        });
+    }
+    exercise_turn(&home)
+}
+
+#[test]
+fn supervised_debug_launch_collects_coordinator_events() -> anyhow::Result<()> {
+    if let Some(root) = std::env::var_os(SUPERVISED) {
+        return supervised_child(Path::new(&root));
+    }
+    for scenario in ["fresh", "idle", "busy", "installed", "plain", "hand"] {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let bin = agent(root);
+        fs::write(bin.join("finish"), "")?;
+        let data = root.join("data");
+        let _old = match scenario {
+            "idle" | "busy" => start(&data, &bin),
+            "installed" => start_by_hand(&root.join("orbist/coordinator"), &bin),
+            "hand" => start_by_hand(&data, &bin),
+            "plain" => Some(start_debug(&data, &bin, &root.join("service-traces"))),
+            _ => None,
+        };
+        if scenario == "busy" {
+            let home = Home::connect(&data, &data)?;
+            home.settle();
+            assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "publish"));
+            until(&home, |workspace| {
+                workspace
+                    .deck("global")
+                    .iter()
+                    .any(|card| card.chip == Chip::RequiredAction)
+            });
+        }
+        let program = root.join("launch");
+        fs::write(
+            &program,
+            r#"#!/bin/sh
+case " $* " in *" --node system "*) exit 1;; esac
+echo "$$ $*" >> "$ORBIST_TEST_SUPERVISED/starts"
+export ORBIST_TRACE_DIR="$ORBIST_TEST_SUPERVISED/service-traces"
+exec "$ORBIST_TEST_BINARY" "$@" --confine-programs "$ORBIST_TEST_SUPERVISED/bin"
+"#,
+        )?;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
+        let traces = root.join("traces");
+        let output = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "supervised_debug_launch_collects_coordinator_events",
+                "--nocapture",
+            ])
+            .env(SUPERVISED, root)
+            .env("ORBIST_TEST_SCENARIO", scenario)
+            .env("ORBIST_TEST_BINARY", env!("CARGO_BIN_EXE_orbist"))
+            .env("HOME", root)
+            .env("XDG_STATE_HOME", root)
+            .env_remove("TS_AUTH_KEY")
+            .env("ORBIST_TRACE_DIR", &traces)
+            .output()?;
+        let starts = fs::read_to_string(root.join("starts")).unwrap_or_default();
+        let _services = starts
+            .lines()
+            .filter_map(|line| line.split_whitespace().next()?.parse().ok().map(Service))
+            .collect::<Vec<_>>();
+        assert!(output.status.success(), "{scenario}: {output:?}");
+        if scenario == "plain" {
+            assert!(!traces.exists());
+            assert_eq!(starts.len(), 0);
+            assert!(orbist_desktop::live::answers(&data));
+            continue;
+        }
+        let rows = read_single_trace(&traces)?;
+        let count = |event: &str| rows.iter().filter(|row| row["event"] == event).count();
+        if matches!(scenario, "busy" | "installed" | "hand") {
+            assert!(String::from_utf8_lossy(&output.stderr).contains("tracing is off"));
+            assert_eq!(starts.len(), 0);
+            assert_eq!(count("desktop.service_restarting"), 0);
+            assert_eq!(
+                count("desktop.idle_shutdown"),
+                usize::from(matches!(scenario, "busy" | "hand"))
+            );
+            let served = if scenario == "installed" {
+                root.join("orbist/coordinator")
+            } else {
+                data
+            };
+            assert!(orbist_desktop::live::answers(&served));
+            continue;
+        }
+        assert!(
+            rows.iter()
+                .any(|row| row["event"] == "chat.assistant"
+                    && row["fields"]["source"] == "coordinator"),
+            "missing coordinator events, {scenario}"
+        );
+        assert_eq!(
+            count("desktop.service_restarting"),
+            usize::from(scenario == "idle")
+        );
+        assert_eq!(count("service.started"), 1);
+        assert!(starts.contains("--headless --debug coordinator"));
+    }
     Ok(())
 }

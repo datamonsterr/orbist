@@ -161,6 +161,7 @@ async fn serve(
         if request == LocalRequest::Watch
             && let Some(views) = &mut views
         {
+            let _present = crate::peers::local();
             loop {
                 let view = views.borrow_and_update().clone();
                 if confirm_output(&calls, view.fleet.authority, Caller::owner())
@@ -176,9 +177,12 @@ async fn serve(
             }
         }
         let (reply, replied) = oneshot::channel();
-        let (written, completion) = (request == LocalRequest::Shutdown)
-            .then(oneshot::channel)
-            .unzip();
+        let (written, completion) = matches!(
+            request,
+            LocalRequest::Shutdown | LocalRequest::ShutdownIfIdle { .. }
+        )
+        .then(oneshot::channel)
+        .unzip();
         let call = (request, reply, Caller::owner(), completion);
         let Some(reply) = dispatch(&calls, call, replied).await else {
             return;

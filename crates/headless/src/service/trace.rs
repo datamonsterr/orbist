@@ -92,6 +92,7 @@ macro_rules! operation_only {
             | Request::RemovePhone { .. }
             | Request::ChooseLogin { .. }
             | Request::Shutdown
+            | Request::ShutdownIfIdle { .. }
             | Request::AddProject { .. }
             | Request::RemoveProject { .. }
             | Request::EditProject { .. }

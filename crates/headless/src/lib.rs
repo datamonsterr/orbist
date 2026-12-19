@@ -9,6 +9,8 @@ mod integrations;
 mod local;
 mod loopback;
 mod mcp;
+mod peers;
+pub use peers::LOCK as SERVICE_LOCK;
 mod phone;
 pub mod proxy;
 mod proxy_service;

@@ -1,10 +1,12 @@
 mod trace;
 
 use std::{
+    fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicUsize, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
@@ -89,6 +91,7 @@ const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const DRAIN: Duration = Duration::from_millis(500);
 const TRIES: u32 = 5;
 const LINGER: Duration = Duration::from_secs(5);
+const EXIT: Duration = Duration::from_secs(15);
 const PROBE: Duration = Duration::from_secs(2);
 const TAILSCALE_POLL: Duration = Duration::from_secs(5);
 const TAILSCALE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -187,10 +190,18 @@ fn spawn_tailscale_probe(mirror: Arc<Mutex<Mirror>>, stop: Receiver<()>) {
     });
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ServiceKind {
+    External,
+    Remote,
+    Started,
+    Existing,
+}
+
 pub struct Found {
     pub directory: PathBuf,
     pub fallback: Option<String>,
-    pub remote: bool,
+    pub kind: ServiceKind,
 }
 
 pub type Start = Box<dyn FnMut() -> anyhow::Result<Found> + Send>;
@@ -226,6 +237,7 @@ pub(super) struct Mirror {
     pub moved_to: Option<String>,
     pub fallback: Option<String>,
     pub remote: bool,
+    pub trace_notice: Option<(String, bool)>,
     pub refused: Option<String>,
     pub failures: Vec<Failure>,
     pub version: u64,
@@ -436,6 +448,11 @@ fn stopped(socket: &Path, patience: Duration) {
     if !shutdown(socket, patience) {
         return;
     }
+    wait_for_exit(socket);
+}
+
+fn wait_for_exit(socket: &Path) {
+    orbist_trace::skip!("Both shutdown paths record the restart before reconnecting");
     let deadline = Instant::now() + LINGER;
     while reachable(socket, PROBE) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
@@ -586,6 +603,7 @@ impl Clock {
 enum Job {
     Changed,
     Watched(u64),
+    TraceOff(u64),
     Retry,
     Rejoin(PathBuf),
     SignIn(SignIn),
@@ -644,8 +662,57 @@ struct Worker {
     jitter: fn() -> f64,
     owed: Option<Duration>,
     trace: Option<trace::Subscription>,
+    kind: ServiceKind,
+    checked_startup: bool,
+    attempted: bool,
+    proved_owned: bool,
+    watching: Arc<AtomicUsize>,
     last_logged_error: Option<String>,
     logs: usize,
+}
+
+struct Watching(Arc<AtomicUsize>);
+
+impl Watching {
+    fn begin(counter: &Arc<AtomicUsize>) -> Self {
+        orbist_trace::skip!("Counts this desktop's own watch streams for the restart check");
+        counter.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(counter))
+    }
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        orbist_trace::skip!("Counts one fewer own watch stream for the restart check");
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    Done,
+    Busy,
+    Unowned,
+    Stuck,
+}
+
+fn released(directory: &Path, patience: Duration) -> bool {
+    orbist_trace::skip!(
+        "Polls until the old service has released its lock; callers record the outcome"
+    );
+    let lock = directory.join(orbist_headless::SERVICE_LOCK);
+    let deadline = Instant::now() + patience;
+    loop {
+        match fs::OpenOptions::new().read(true).write(true).open(&lock) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+            Ok(file) if file.try_lock().is_ok() => return true,
+            _ => {}
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 impl Worker {
@@ -671,6 +738,11 @@ impl Worker {
             jitter: jitter_sample,
             owed: None,
             trace: None,
+            kind: ServiceKind::External,
+            checked_startup: false,
+            attempted: false,
+            proved_owned: false,
+            watching: Arc::default(),
             last_logged_error: None,
             logs: 0,
         }
@@ -696,6 +768,12 @@ impl Worker {
                 .saturating_duration_since(Instant::now())
                 .min(WAKE_POLL_INTERVAL);
             match self.jobs.recv_timeout(slice) {
+                Ok(Job::TraceOff(id)) => {
+                    if self.socket.is_none() || self.watch_id != id {
+                        continue;
+                    }
+                    self.trace_off();
+                }
                 Ok(Job::Retry) => self.restart(),
                 Ok(Job::Rejoin(own)) => {
                     if self
@@ -1006,7 +1084,110 @@ impl Worker {
             mirror.transition(State::Restarting);
         }
         mirror.fallback = None;
+        mirror.trace_notice = None;
         mirror.remote = false;
+        mirror.version += 1;
+    }
+
+    fn restart_idle(&mut self) -> Restart {
+        let Some(socket) = self.socket.clone() else {
+            return Restart::Unowned;
+        };
+        let watching = u32::try_from(self.watching.load(Ordering::SeqCst)).unwrap_or(u32::MAX);
+        let outcome = match call(&socket, &LocalRequest::ShutdownIfIdle { watching }) {
+            Ok(LocalReply::Done) => Restart::Done,
+            Ok(LocalReply::Refused { reason })
+                if reason == orbist_protocol::local::RESTART_DEFERRED =>
+            {
+                Restart::Busy
+            }
+            _ => Restart::Unowned,
+        };
+        orbist_trace::event!("desktop.idle_shutdown", "stopped": outcome == Restart::Done,
+            "owned": outcome != Restart::Unowned);
+        if outcome != Restart::Done {
+            return outcome;
+        }
+        wait_for_exit(&socket);
+        let data = held(&self.mirror).local_data.clone();
+        if reachable(&socket, PROBE) || data.is_some_and(|data| !released(&data, EXIT)) {
+            orbist_trace::event!("desktop.service_exit_timeout");
+            let text =
+                tr!("The Orbist service did not finish stopping. Quit Orbist and open it again.");
+            orbist_trace::err!("{text}");
+            let mut mirror = held(&self.mirror);
+            mirror.refused = Some(text.to_owned());
+            mirror.version += 1;
+            return Restart::Stuck;
+        }
+        self.socket = None;
+        self.restart();
+        Restart::Done
+    }
+
+    fn check_startup(&mut self) -> bool {
+        if self.checked_startup || self.kind != ServiceKind::Existing || self.attempted {
+            return false;
+        }
+        let recovered = {
+            let mirror = held(&self.mirror);
+            if mirror.fallback.is_some() && mirror.tailscale == TailscaleProbe::Pending {
+                return false;
+            }
+            mirror.fallback.is_some() && matches!(mirror.tailscale, TailscaleProbe::Up(_))
+        };
+        self.checked_startup = true;
+        if recovered {
+            orbist_trace::event!("desktop.fallback_recovered");
+            self.attempted = true;
+            return self.restart_idle() == Restart::Done;
+        }
+        false
+    }
+
+    fn trace_off(&mut self) {
+        if self.kind == ServiceKind::Existing && !self.attempted {
+            self.attempted = true;
+            match self.restart_idle() {
+                Restart::Done | Restart::Stuck => return,
+                Restart::Busy => self.proved_owned = true,
+                Restart::Unowned => {}
+            }
+        }
+        let owned = self.proved_owned || self.kind == ServiceKind::Started;
+        let busy = held(&self.mirror).view.as_ref().is_some_and(|view| {
+            view.runs.iter().any(|run| {
+                !matches!(
+                    run.status,
+                    orbist_protocol::CrewStatus::Landed | orbist_protocol::CrewStatus::Failed
+                )
+            })
+        });
+        let text = if owned && busy {
+            tr!(
+                "Service tracing is off while work is running. Choose Retry to review what will pause and restart with tracing."
+            )
+        } else if owned {
+            tr!(
+                "Service tracing is off. Orbist could not restart automatically. Choose Retry to restart with tracing."
+            )
+        } else if cfg!(target_os = "macos") {
+            tr!(
+                "Service tracing is off. On the host, insert --debug before coordinator in ProgramArguments in dev.orbist.service.plist and reload the LaunchAgent."
+            )
+        } else if cfg!(windows) {
+            tr!(
+                "Service tracing is off. On the host, add --debug before coordinator in the service's start command, then stop the service and start it again."
+            )
+        } else {
+            tr!(
+                "Service tracing is off. On the host, insert --debug before coordinator in orbist.service ExecStart, then run systemctl --user daemon-reload && systemctl --user restart orbist.service."
+            )
+        };
+        orbist_trace::event!("desktop.trace_unavailable", "owned": owned);
+        orbist_trace::err!("{text}");
+        let mut mirror = held(&self.mirror);
+        mirror.trace_notice = Some((text.to_owned(), owned));
         mirror.version += 1;
     }
 
@@ -1041,15 +1222,18 @@ impl Worker {
         if self.socket.is_none() {
             match (self.start)() {
                 Ok(found) => {
+                    self.kind = found.kind;
+                    let remote = found.kind == ServiceKind::Remote;
                     let socket = socket_in(&found.directory);
                     self.socket = Some(socket);
                     let mut mirror = held(&self.mirror);
                     let changed = mirror.fallback != found.fallback
-                        || mirror.remote != found.remote
+                        || mirror.remote != remote
                         || mirror.refused.is_some();
+                    mirror.trace_notice = None;
                     mirror.fallback = found.fallback;
-                    mirror.remote = found.remote;
-                    mirror.local_data = (!found.remote).then_some(found.directory);
+                    mirror.remote = remote;
+                    mirror.local_data = (!remote).then_some(found.directory);
                     mirror.refused = None;
                     if changed {
                         mirror.version += 1;
@@ -1067,6 +1251,9 @@ impl Worker {
                     return wait;
                 }
             }
+        }
+        if self.check_startup() {
+            return Duration::ZERO;
         }
         if self.retry.is_connected() {
             match self.flush() {
@@ -1161,7 +1348,7 @@ impl Worker {
         if first_connect {
             self.retry.on_connected(self.clock.mono_ms());
             self.watch(socket.clone());
-            self.trace = trace::attach(&socket);
+            self.trace = trace::attach(&socket, self.sender.clone(), self.watch_id);
         }
         self.last_logged_error = None;
         let mut mirror = held(&self.mirror);
@@ -1209,7 +1396,9 @@ impl Worker {
         self.watch_id = self.watch_id.wrapping_add(1);
         let id = self.watch_id;
         let sender = self.sender.clone();
+        let own = Watching::begin(&self.watching);
         thread::spawn(move || {
+            let _own = own;
             let watched = connect(&socket).and_then(|mut stream| {
                 send(&mut stream, &LocalRequest::Watch)?;
                 loop {
@@ -1280,6 +1469,7 @@ impl Link {
             moved_to: None,
             fallback: None,
             remote: false,
+            trace_notice: None,
             refused: None,
             failures: Vec::new(),
             version: 0,
@@ -1476,6 +1666,7 @@ mod tests {
             moved_to: None,
             fallback: None,
             remote: false,
+            trace_notice: None,
             refused: None,
             failures: Vec::new(),
             version: 0,
@@ -1495,7 +1686,7 @@ mod tests {
             Ok(Found {
                 directory: directory.clone(),
                 fallback: None,
-                remote: false,
+                kind: ServiceKind::External,
             })
         })
     }
@@ -1719,6 +1910,101 @@ mod tests {
         stream.write_all(&out_len.to_be_bytes())?;
         stream.write_all(&encoded)?;
         Ok(request)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_service_that_proves_ownership_is_called_owned() -> anyhow::Result<()> {
+        use std::os::unix::net::UnixListener;
+        let _listener = orbist_trace::subscribe();
+        for (reason, owned) in [
+            (orbist_protocol::local::NOT_DESKTOP_STARTED, false),
+            (orbist_protocol::local::RESTART_DEFERRED, true),
+        ] {
+            let directory = tempfile::tempdir()?;
+            let mut worker = worker(missing(directory.path()), directory.path())?;
+            worker.kind = ServiceKind::Existing;
+            let socket = socket_in(directory.path());
+            worker.socket = Some(socket.clone());
+            let listener = UnixListener::bind(&socket)?;
+            let server = thread::spawn(move || -> io::Result<_> {
+                let (mut stream, _) = listener.accept()?;
+                let reply = LocalReply::Refused {
+                    reason: reason.to_owned(),
+                };
+                serve_one(&mut stream, &reply)
+            });
+            worker.trace_off();
+            let request = server
+                .join()
+                .map_err(|_| anyhow::anyhow!("server panicked"))?;
+            assert_eq!(request?, LocalRequest::ShutdownIfIdle { watching: 0 });
+            assert_eq!(worker.proved_owned, owned);
+            assert!(worker.socket.is_some());
+            let notice = held(&worker.mirror).trace_notice.clone().expect("a notice");
+            assert_eq!(notice.1, owned);
+            assert_eq!(notice.0.contains("On the host"), !owned);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_service_still_holding_its_lock_has_not_exited() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let patience = Duration::from_millis(100);
+        assert!(released(directory.path(), patience));
+        let lock = fs::File::create(directory.path().join(orbist_headless::SERVICE_LOCK))?;
+        lock.try_lock()?;
+        assert!(!released(directory.path(), patience));
+        drop(lock);
+        assert!(released(directory.path(), patience));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fallback_retries_only_once_after_a_successful_status() -> anyhow::Result<()> {
+        use std::os::unix::net::UnixListener;
+        let _listener = orbist_trace::subscribe();
+        for recovered in [false, true] {
+            let directory = tempfile::tempdir()?;
+            let mut worker = worker(missing(directory.path()), directory.path())?;
+            worker.kind = ServiceKind::Existing;
+            let socket = socket_in(directory.path());
+            worker.socket = Some(socket.clone());
+            held(&worker.mirror).fallback = Some("offline".to_owned());
+            assert!(!worker.check_startup());
+            held(&worker.mirror).tailscale = if recovered {
+                TailscaleProbe::Up("100.64.0.1".to_owned())
+            } else {
+                TailscaleProbe::Unreadable
+            };
+            let listener = UnixListener::bind(&socket)?;
+            let server = thread::spawn(move || -> io::Result<_> {
+                let (mut stream, _) = listener.accept()?;
+                drop(listener);
+                serve_one(&mut stream, &LocalReply::Done)
+            });
+            assert_eq!(worker.check_startup(), recovered);
+            if !recovered {
+                drop(std::os::unix::net::UnixStream::connect(&socket)?);
+            }
+            let request = server
+                .join()
+                .map_err(|_| anyhow::anyhow!("server panicked"))?;
+            if recovered {
+                assert_eq!(request?, LocalRequest::ShutdownIfIdle { watching: 0 });
+                assert!(worker.socket.is_none());
+                assert_eq!(held(&worker.mirror).state, State::Restarting);
+            } else {
+                assert!(request.is_err());
+                assert!(worker.socket.is_some());
+            }
+            worker.socket = Some(socket);
+            held(&worker.mirror).fallback = Some("offline".to_owned());
+            assert!(!worker.check_startup());
+        }
+        Ok(())
     }
 
     #[cfg(unix)]

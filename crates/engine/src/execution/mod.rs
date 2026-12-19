@@ -126,7 +126,9 @@ pub use quota::{
     report_quota, reset_allowance, set_price, spend, spend_at, spend_reported_at, standing,
     take_reading, token_breakdown, unresolved_usage,
 };
-pub use quota_readers::{HarnessQuotaReader, HarnessSnapshot};
+pub use quota_readers::{
+    HarnessQuotaReader, HarnessQuotaTransport, HarnessSnapshot, QuotaTransport,
+};
 pub use recovery::{
     Interrupted, attempts, finish_attempt, interrupted, interrupted_point, record_start,
     request_stop, resumed, save_point, service_starts, start_attempt,

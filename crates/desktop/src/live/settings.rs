@@ -2743,6 +2743,16 @@ impl Home {
     }
 }
 
+fn format_utc_time(ms: u64) -> String {
+    orbist_trace::skip!("Pure UTC HH:MM:SS formatter for quota timestamps");
+    format!(
+        "{:02}:{:02}:{:02} UTC",
+        ms / 3_600_000 % 24,
+        ms / 60_000 % 60,
+        ms / 1000 % 60
+    )
+}
+
 impl UsageSource for Home {
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
         orbist_trace::skip!("Read-only usage listing for display");
@@ -2839,6 +2849,14 @@ impl UsageSource for Home {
                 .iter()
                 .filter_map(|account| self.shortage(account))
                 .collect(),
+            stale_as_of: providers
+                .iter()
+                .filter_map(|account| {
+                    let standing = self.meter(&account.sign_in.identity).standing?;
+                    matches!(standing.allowance, Allowance::Stale(_)).then_some(standing.read_at?)
+                })
+                .max()
+                .map(format_utc_time),
         }
     }
 
@@ -3232,17 +3250,7 @@ impl IntelligenceSource for Home {
                 })
                 .collect(),
             as_of: {
-                let time = latest.map_or_else(
-                    || tr!("unknown").to_owned(),
-                    |ms| {
-                        format!(
-                            "{:02}:{:02}:{:02} UTC",
-                            ms / 3_600_000 % 24,
-                            ms / 60_000 % 60,
-                            ms / 1000 % 60
-                        )
-                    },
-                );
+                let time = latest.map_or_else(|| tr!("unknown").to_owned(), format_utc_time);
                 if failed {
                     tr!("{time} · Refresh failed", time = time)
                 } else {

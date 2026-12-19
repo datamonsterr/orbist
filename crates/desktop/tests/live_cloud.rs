@@ -798,6 +798,112 @@ fn live_privacy_and_offline_modes_block_network_and_survive_restart(cx: &mut gpu
     assert_offline_restart(cx, path);
 }
 
+#[gpui::test]
+fn offline_mode_shows_stale_quota_readings_on_intelligence_and_usage(
+    cx: &mut gpui::TestAppContext,
+) {
+    use orbist_cloud::NetworkMode;
+    use orbist_desktop::live::{Home, LiveWorkspace};
+    use orbist_desktop::pages::SettingsTab;
+    use orbist_desktop::sources::{IntelligenceSource, UsageSource};
+    use orbist_engine::desktop;
+    use orbist_engine::execution::{
+        Authentication, Harness, Host, Method, Probe, Reading, Scrubber, apply_reading, connect,
+    };
+    use orbist_headless::{CloudRuntime, testing::Embedded};
+    use std::rc::Rc;
+
+    struct StubHost;
+    impl Host for StubHost {
+        fn probe(&mut self, _harness: Harness) -> Option<Probe> {
+            Some(Probe {
+                version: "1.0.0".into(),
+                methods: vec![Method::Subscription],
+            })
+        }
+        fn authenticate(&mut self, _harness: Harness, _method: Method) -> Authentication {
+            Authentication::Identity("Claude-team".into())
+        }
+    }
+
+    let folder = tempfile::tempdir().expect("profile");
+    let path = folder.path();
+    let runtime = CloudRuntime::open(path).expect("runtime");
+    let service = Embedded::start_with_cloud(path, Programs::none(), runtime).expect("service");
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis(),
+    )
+    .expect("clock");
+    service
+        .run(move |engine| {
+            let scrubber = Scrubber::new(std::iter::empty()).expect("scrubber");
+            let mut journal = desktop::Journal(engine);
+            connect(
+                &mut journal,
+                &mut StubHost,
+                &scrubber,
+                Harness::Claude,
+                Method::Subscription,
+            )
+            .expect("connect");
+            let reading = Reading {
+                window: 1,
+                remaining: 60,
+                limit: Some(100),
+                resets_at: Some(now + 3 * 3_600_000),
+                window_ms: Some(5 * 3_600_000),
+                percentage: true,
+            };
+            apply_reading(&mut journal, "Claude-team", Ok(Some(reading)), now).expect("reading");
+        })
+        .expect("seeded");
+
+    let home = Home::connect(path, path).expect("home");
+    home.settle();
+    let expected_utc = format!(
+        "{:02}:{:02}:{:02} UTC",
+        now / 3_600_000 % 24,
+        now / 60_000 % 60,
+        now / 1000 % 60
+    );
+
+    let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
+    common::press(cx, "escape");
+    common::show_settings(&shell, cx, SettingsTab::PersonalCloud);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
+    cx.run_until_parked();
+    common::click(cx, "Network mode: Offline");
+    home.settle();
+    assert_eq!(home.cloud().expect("offline").network, NetworkMode::Offline);
+
+    let intel = home.intelligence();
+    assert!(
+        intel
+            .accounts
+            .iter()
+            .any(|account| account.plan.contains("stale")),
+        "{:?}",
+        intel.accounts
+    );
+    assert!(intel.as_of.contains(&expected_utc), "{}", intel.as_of);
+
+    let usage = home.usage(7, 0);
+    assert_eq!(usage.stale_as_of.as_deref(), Some(expected_utc.as_str()));
+
+    common::show_settings(&shell, cx, SettingsTab::Usage);
+    cx.run_until_parked();
+    common::assert_seen(cx, &["Readings stale", &format!("as of {expected_utc}")]);
+
+    drop(shell);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    drop(home);
+    drop(service);
+}
+
 fn locked_workspace(
     path: &std::path::Path,
     ws: orbist_cloud::Id,

@@ -1317,6 +1317,7 @@ impl UsageSource for FixtureSettings {
                 resets: None,
                 remedy: "move to Codex or wait".to_owned(),
             }],
+            stale_as_of: None,
         }
     }
 }

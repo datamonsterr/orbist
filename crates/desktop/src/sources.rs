@@ -662,6 +662,7 @@ pub struct UsageBoard {
     pub models: Vec<ModelSpend>,
     pub recent: Vec<TaskSpend>,
     pub shortages: Vec<Shortage>,
+    pub stale_as_of: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

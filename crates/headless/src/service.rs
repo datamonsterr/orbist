@@ -158,6 +158,7 @@ pub(crate) struct Service {
     swept: Instant,
     quota_polled: Option<Instant>,
     quota_refreshing: bool,
+    quota_transport: Arc<dyn execution::QuotaTransport>,
     recovery: view::Recovery,
     cloud: cloud::Runtime,
     browsers: browser::Sessions,
@@ -296,6 +297,10 @@ impl Service {
         let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery), Some(&cloud))?);
         let sign_ins = crate::account_sign_in::SignIns::default();
         webhook::listen(reports.downgrade());
+        let quota_transport = Arc::new(execution::HarnessQuotaTransport::new(
+            data.clone(),
+            programs.clone(),
+        ));
         let service = Self {
             last_tick: None,
             term,
@@ -320,6 +325,7 @@ impl Service {
             swept: Instant::now(),
             quota_polled: None,
             quota_refreshing: false,
+            quota_transport,
             recovery,
             cloud,
             browsers: browser::Sessions::default(),
@@ -624,12 +630,34 @@ impl Service {
         self.refresh(home);
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_quota_transport(&mut self, transport: Arc<dyn execution::QuotaTransport>) {
+        orbist_trace::skip!("Test-only quota transport injection");
+        self.quota_transport = transport;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reset_quota_poll(&mut self) {
+        orbist_trace::skip!("Test-only quota poll timer reset");
+        self.quota_polled = None;
+    }
+
     fn poll_quota(&mut self, home: &mut Coordinator) {
         if self.quota_refreshing
             || self.quota_polled.is_some_and(|polled| {
                 polled.elapsed() < Duration::from_millis(execution::quota_ttl_ms() / 2)
             })
         {
+            return;
+        }
+        if !self.cloud.network_gate.allows_network() {
+            self.quota_polled = Some(Instant::now());
+            mark_quota_stale(home);
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "quota",
+                "mode": "offline"
+            );
             return;
         }
         let started = Instant::now();
@@ -639,17 +667,14 @@ impl Service {
             return;
         }
         self.quota_refreshing = true;
-        let data = self.data.clone();
-        let programs = self.programs.clone();
+        let transport = Arc::clone(&self.quota_transport);
         let reports = self.reports.clone();
         orbist_trace::event!("quota.poll_started", "accounts": targets.len());
         thread::spawn(move || {
             let results = targets
                 .into_iter()
                 .map(|(harness, account)| {
-                    let reader =
-                        execution::HarnessQuotaReader::new(harness, data.clone(), programs.clone());
-                    let outcome = reader.read_snapshot(&account, false);
+                    let outcome = transport.read_snapshot(harness, &account, false);
                     (harness, account, outcome)
                 })
                 .collect();
@@ -658,6 +683,16 @@ impl Service {
     }
 
     fn refresh_quota(&mut self, home: &mut Coordinator) -> LocalReply {
+        if !self.cloud.network_gate.allows_network() {
+            mark_quota_stale(home);
+            self.quota_polled = Some(Instant::now());
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "quota",
+                "mode": "offline"
+            );
+            return refused(&"Network access is disabled in offline mode");
+        }
         orbist_trace::event!("quota.manual_refresh");
         if let Err(error) = desktop::refresh_account_versions(home, &self.programs) {
             return refused(&error);
@@ -666,12 +701,7 @@ impl Service {
         let results: Vec<QuotaResult> = targets
             .into_iter()
             .map(|(harness, account)| {
-                let reader = execution::HarnessQuotaReader::new(
-                    harness,
-                    self.data.clone(),
-                    self.programs.clone(),
-                );
-                let outcome = reader.read_snapshot(&account, true);
+                let outcome = self.quota_transport.read_snapshot(harness, &account, true);
                 (harness, account, outcome)
             })
             .collect();
@@ -912,6 +942,12 @@ impl Service {
             && matches!(request, LocalRequest::Keyed { .. })
         {
             self.sync_network_door();
+            if let LocalRequest::Keyed { request, .. } = request
+                && matches!(request.as_ref(), LocalRequest::SetNetworkMode(_))
+                && !self.cloud.network_gate.allows_network()
+            {
+                mark_quota_stale(home);
+            }
             self.refresh(home);
         }
         answered
@@ -1676,6 +1712,22 @@ fn retry(home: &mut Coordinator, task: &str) -> LocalReply {
         Ok(Some(RunState::Done | RunState::Failed)) => done(desktop::queue_run(home, task)),
         Ok(_) => refused(&"this task has no finished run to retry"),
         Err(error) => refused(&error),
+    }
+}
+
+fn mark_quota_stale(home: &mut Coordinator) {
+    let mut marked = 0usize;
+    for (_, account) in quota_targets(home) {
+        if let Err(error) = execution::mark_stale(&mut desktop::Journal(home), &account) {
+            orbist_trace::err!("cannot mark quota stale: {error}");
+        } else {
+            marked += 1;
+        }
+    }
+    if marked > 0 {
+        orbist_trace::event!("quota.marked_stale", "accounts": marked);
+    } else {
+        orbist_trace::skip!("No connected accounts to mark stale");
     }
 }
 

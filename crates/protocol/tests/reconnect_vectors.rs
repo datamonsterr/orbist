@@ -267,7 +267,10 @@ fn verify_pairing_envelopes(
         Refusal::CredentialExpired,
         Refusal::CredentialReused,
     ] {
-        let refused = Envelope::new(Message::Refused { reason });
+        let refused = Envelope::new(Message::Refused {
+            reason,
+            detail: None,
+        });
         assert_eq!(Envelope::decode(&refused.encode()?)?, refused);
     }
     Ok(())
@@ -565,6 +568,7 @@ fn cursor_generation_fencing_and_board_delta_frames() -> Result<(), Box<dyn Erro
 
     let stale = Envelope::new(Message::Refused {
         reason: Refusal::StaleGeneration,
+        detail: None,
     });
     assert_eq!(Envelope::decode(&stale.encode()?)?, stale);
 

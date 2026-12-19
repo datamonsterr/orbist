@@ -143,6 +143,7 @@ run_check 'Rust format' cargo fmt --all --check
 run_check 'Rust comments' cargo --locked xtask no-comments
 run_check 'Debug trace coverage' cargo --locked xtask trace-coverage
 run_check 'Scenario coverage' cargo --locked xtask scenarios --require-all --no-pending
+run_check 'Wire compatibility' cargo --locked xtask wire-compat
 run_check 'Engine plan' cargo --locked xtask engine-plan
 run_check 'Visual verdicts' cargo --locked xtask verdicts
 run_check 'Reuse provenance' cargo --locked xtask reuse

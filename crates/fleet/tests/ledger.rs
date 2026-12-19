@@ -146,7 +146,10 @@ async fn a_promoted_standby_keeps_trust_and_workers_refuse_the_old_home() {
     .unwrap();
     assert!(matches!(
         sync(&mut unelected, &new_home, &mut device, &transport).await,
-        Err(SessionError::Refused(Refusal::StaleGeneration))
+        Err(SessionError::Refused {
+            reason: Refusal::StaleGeneration,
+            ..
+        })
     ));
     drop(unelected);
 
@@ -181,7 +184,10 @@ async fn a_promoted_standby_keeps_trust_and_workers_refuse_the_old_home() {
     network.set_running(&identity("standby").node_key, false);
     assert!(matches!(
         sync(&mut old, &old_home, &mut device, &transport).await,
-        Err(SessionError::Refused(Refusal::StaleGeneration))
+        Err(SessionError::Refused {
+            reason: Refusal::StaleGeneration,
+            ..
+        })
     ));
     assert_eq!(device.authenticated_generation(), None);
     old.assign(&transport.local_identity().node_key, attempt())
@@ -306,7 +312,10 @@ async fn pending_orders_survive_restart_and_only_real_starts_consume_live_slots(
     device.accept_offer(offer.clone());
     assert!(matches!(
         device.admit_order(&order, target, [1; 32]),
-        Err(SessionError::Refused(Refusal::Unauthenticated))
+        Err(SessionError::Refused {
+            reason: Refusal::Unauthenticated,
+            ..
+        })
     ));
     sync(&mut coordinator, &home, &mut device, &transport).await?;
     assert_eq!(

@@ -1583,8 +1583,8 @@ fn apply_spec_and_advice_request(home: &mut Coordinator, request: LocalRequest) 
                 tests: &tests,
             };
             let keys: Vec<&str> = settings.iter().map(String::as_str).collect();
-            let found = work::spec_drift(&folder, &sources, &keys).map_err(text)?;
-            work::store_drift(home, id, &found).map_err(text)
+            let found = work::scan_drift(&folder, &sources, &keys)?;
+            work::apply_drift_scan(home, id, &found).map_err(text)
         }
         other => apply_advice_request(home, other),
     }

@@ -347,7 +347,8 @@ async fn a_refused_stranger_is_told_why_before_the_connection_closes() {
     assert_eq!(
         Envelope::decode(&told).unwrap().message,
         Message::Refused {
-            reason: Refusal::NotEnrolled
+            reason: Refusal::NotEnrolled,
+            detail: None,
         }
     );
 }

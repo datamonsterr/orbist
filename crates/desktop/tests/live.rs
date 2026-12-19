@@ -3089,3 +3089,56 @@ fn general_shows_live_choices_and_restores_them_after_restart(cx: &mut TestAppCo
     );
     assert!(!shell.read_with(cx, |shell, _| shell.notify_enabled()));
 }
+
+#[gpui::test]
+fn check_drift_button_discovers_preserves_and_clears_findings(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let first = home(folder.path());
+    let repo = folder.path().join("alpha");
+    fs::create_dir_all(repo.join("docs")).expect("docs dir");
+    fs::create_dir_all(repo.join("src")).expect("src dir");
+    fs::write(repo.join("docs/product.md"), "timeout = 30s\n").expect("spec");
+    fs::write(repo.join("src/app.rs"), "const timeout = 60s;\n").expect("code");
+    project(folder.path(), &first, "alpha");
+
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(3200.)));
+    common::show_settings(&shell, cx, SettingsTab::ProjectPage(0));
+
+    let drift_cards = |home: &Rc<Home>| -> Vec<_> {
+        LiveWorkspace::new(Rc::clone(home))
+            .deck("project/1")
+            .into_iter()
+            .filter(|card| card.id.starts_with("drift/"))
+            .collect()
+    };
+
+    click(cx, "Specification: Check drift");
+    first.settle();
+    let drifted = drift_cards(&first);
+    assert_eq!(drifted.len(), 1);
+    assert!(
+        drifted[0].lead.contains("docs/product.md:1=30s"),
+        "{}",
+        drifted[0].lead
+    );
+    assert!(
+        drifted[0].lead.contains("src/app.rs:1=60s"),
+        "{}",
+        drifted[0].lead
+    );
+
+    fs::remove_file(repo.join("src/app.rs")).expect("remove code");
+    click(cx, "Specification: Check drift");
+    first.settle();
+    let reason = "Could not check for drift: no documentation, code or test files found to compare";
+    assert_seen(cx, &[reason]);
+    assert_eq!(drift_cards(&first).len(), 1);
+
+    fs::write(repo.join("src/app.rs"), "const timeout = 30s;\n").expect("restore agreeing code");
+    click(cx, "Specification: Check drift");
+    first.settle();
+    assert!(!common::seen(cx, reason));
+    assert!(drift_cards(&first).is_empty());
+}

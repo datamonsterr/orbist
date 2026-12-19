@@ -4,6 +4,7 @@ mod scenarios;
 mod snapshot;
 mod trace_coverage;
 mod verdicts;
+mod wire_compat;
 
 use std::env;
 use std::ffi::OsString;
@@ -50,10 +51,11 @@ fn run(args: &[OsString]) -> Result<bool, String> {
             release::check(&root, Some(Path::new(binary)))
         }
         [command] if command == "trace-coverage" => trace_coverage::check(&root),
+        [command] if command == "wire-compat" => wire_compat::check(&root),
         [command] if command == "reuse" => reuse::check(&root, &root),
         [command, checkout] if command == "reuse" => reuse::check(&root, Path::new(checkout)),
         _ => Err(
-            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all] [--no-pending] | engine-plan | snapshot [STATE ...] | verdicts | release-boundary [--release-bin PATH] | trace-coverage | reuse [checkout]"
+            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all] [--no-pending] | engine-plan | snapshot [STATE ...] | verdicts | release-boundary [--release-bin PATH] | trace-coverage | wire-compat | reuse [checkout]"
                 .to_owned(),
         ),
     }

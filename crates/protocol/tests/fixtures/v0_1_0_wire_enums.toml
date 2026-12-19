@@ -1,0 +1,25 @@
+[enums]
+CrewStatus = ["Queued", "Asking", "Working", "Landed", "Failed"]
+CardKind = ["Question", "Approval", "Outcome"]
+Refusal = [
+    "MajorOutOfWindow",
+    "ForeignTailnet",
+    "UnknownCredential",
+    "CredentialReused",
+    "CredentialExpired",
+    "OutOfScope",
+    "DuplicateEnrollment",
+    "NotEnrolled",
+    "Revoked",
+    "InvalidProof",
+    "Unauthenticated",
+    "AttemptAlreadyAssigned",
+    "StorageUnavailable",
+    "StaleGeneration",
+]
+MemberHealth = ["Connected", "Unreachable", "Retired"]
+AccountSignInState = ["Waiting", "SignedIn", "Failed", "Missing"]
+NavigationTarget = ["Global", "Project"]
+AttemptState = ["Pending", "Running", "Completed", "Failed"]
+Role = ["Coordinator", "Standby", "Witness", "Worker", "Phone"]
+PhoneRefusal = ["Unpaired", "Request"]

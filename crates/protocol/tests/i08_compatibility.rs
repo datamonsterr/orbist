@@ -480,3 +480,229 @@ fn task_board_fields_default_for_older_peers_and_roundtrip() -> serde_json::Resu
     assert_eq!(serde_json::from_str::<CrewView>(&encoded)?, rich);
     Ok(())
 }
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum V010CrewStatus {
+    Queued,
+    Asking,
+    Working,
+    Landed,
+    Failed,
+}
+
+#[derive(serde::Deserialize)]
+struct V010CrewView {
+    task: String,
+    title: String,
+    status: V010CrewStatus,
+    note: String,
+}
+
+#[derive(serde::Deserialize)]
+struct V010MateView {
+    crew: Vec<V010CrewView>,
+}
+
+#[derive(serde::Deserialize)]
+struct V010RunView {
+    task: String,
+    status: V010CrewStatus,
+}
+
+#[derive(serde::Deserialize)]
+struct V010LocalView {
+    mates: Vec<V010MateView>,
+    runs: Vec<V010RunView>,
+}
+
+#[derive(serde::Deserialize)]
+struct V010PhoneTask {
+    task: String,
+    status: V010CrewStatus,
+}
+
+#[test]
+fn v0_1_0_decoder_reads_blocked_tasks_and_all_crew_and_card_variants()
+-> Result<(), Box<dyn std::error::Error>> {
+    use orbist_domain::projects::NavigationTarget;
+    use orbist_protocol::{
+        CardKind, CardView, CrewStatus, CrewView, LocalView, MateView, PhoneTask, RunView,
+    };
+
+    let fixture = include_str!("fixtures/v0_1_0_local_view.json");
+    let baseline: LocalView = serde_json::from_str(fixture)?;
+    assert_eq!(baseline.mates[0].crew[0].status, CrewStatus::Queued);
+    assert_eq!(baseline.runs[0].status, CrewStatus::Queued);
+
+    let legacy_blocked: CrewView = serde_json::from_value(json!({
+        "task": "t-legacy",
+        "title": "Legacy blocked",
+        "status": "blocked",
+        "note": ""
+    }))?;
+    assert_eq!(legacy_blocked.status, CrewStatus::Blocked);
+
+    let mut current = baseline;
+    current.mates[0].crew[0].status = CrewStatus::Blocked;
+    current.runs[0].status = CrewStatus::Blocked;
+
+    let encoded = serde_json::to_string(&current)?;
+    let old_view: V010LocalView = serde_json::from_str(&encoded)?;
+    assert_eq!(old_view.mates[0].crew[0].task, "task-1");
+    assert_eq!(old_view.mates[0].crew[0].title, "Blocked task");
+    assert_eq!(old_view.mates[0].crew[0].note, "Waiting on upstream");
+    assert!(matches!(
+        old_view.mates[0].crew[0].status,
+        V010CrewStatus::Queued
+    ));
+    assert_eq!(old_view.runs[0].task, "task-1");
+    assert!(matches!(old_view.runs[0].status, V010CrewStatus::Queued));
+
+    let decoded_current: LocalView = serde_json::from_str(&encoded)?;
+    assert_eq!(decoded_current.mates[0].crew[0].status, CrewStatus::Blocked);
+    assert_eq!(decoded_current.runs[0].status, CrewStatus::Blocked);
+
+    for status in [
+        CrewStatus::Queued,
+        CrewStatus::Blocked,
+        CrewStatus::Asking,
+        CrewStatus::Working,
+        CrewStatus::Landed,
+        CrewStatus::Failed,
+    ] {
+        let crew_value = serde_json::to_value(CrewView {
+            review: None,
+            task: "t".into(),
+            title: "T".into(),
+            status,
+            note: String::new(),
+            knowledge_used: 0,
+            trace: None,
+            dependencies: Vec::new(),
+            ready: false,
+            tags: Vec::new(),
+            backlogged: false,
+            steps: Vec::new(),
+            copy_path: None,
+        })?;
+        let old_crew: V010CrewView = serde_json::from_value(crew_value.clone())?;
+        assert_eq!(old_crew.task, "t");
+        if status == CrewStatus::Blocked {
+            assert_eq!(crew_value["status"], json!("queued"));
+            assert_eq!(crew_value["crew_status"], json!("blocked"));
+            assert!(matches!(old_crew.status, V010CrewStatus::Queued));
+        } else {
+            assert!(crew_value.get("crew_status").is_none());
+        }
+        assert_eq!(
+            serde_json::from_value::<CrewView>(crew_value)?.status,
+            status
+        );
+
+        let run_value = serde_json::to_value(RunView {
+            steer_target: None,
+            steer_delivered: false,
+            task: "t".into(),
+            status,
+            detail: String::new(),
+            account: "a".into(),
+            provider: "p".into(),
+            started: 1,
+            ended: 0,
+            tools: 0,
+            tool_limit: 8,
+            tools_held: false,
+            recovery: None,
+            directory: None,
+        })?;
+        let old_run: V010RunView = serde_json::from_value(run_value.clone())?;
+        assert_eq!(old_run.task, "t");
+        if status == CrewStatus::Blocked {
+            assert!(matches!(old_run.status, V010CrewStatus::Queued));
+        } else {
+            assert!(run_value.get("crew_status").is_none());
+        }
+        assert_eq!(serde_json::from_value::<RunView>(run_value)?.status, status);
+
+        let phone_value = serde_json::to_value(PhoneTask {
+            task: "t".into(),
+            project: "p".into(),
+            started: 1,
+            title: "T".into(),
+            status,
+            note: String::new(),
+        })?;
+        let old_phone: V010PhoneTask = serde_json::from_value(phone_value.clone())?;
+        assert_eq!(old_phone.task, "t");
+        if status == CrewStatus::Blocked {
+            assert_eq!(phone_value["status"], json!("queued"));
+            assert_eq!(phone_value["crew_status"], json!("blocked"));
+            assert!(matches!(old_phone.status, V010CrewStatus::Queued));
+        } else {
+            assert!(phone_value.get("crew_status").is_none());
+        }
+        assert_eq!(
+            serde_json::from_value::<PhoneTask>(phone_value)?.status,
+            status
+        );
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum V010CardKind {
+        Question,
+        Approval,
+        Outcome,
+    }
+    #[derive(serde::Deserialize)]
+    struct V010CardView {
+        kind: V010CardKind,
+    }
+    for kind in [
+        CardKind::Question,
+        CardKind::Approval,
+        CardKind::Outcome,
+        CardKind::Merge,
+        CardKind::Evidence,
+        CardKind::Attention,
+        CardKind::Consent,
+        CardKind::WhatsNew,
+        CardKind::Drift,
+        CardKind::Unknown,
+    ] {
+        let card_value = serde_json::to_value(CardView {
+            id: "c".into(),
+            task: "t".into(),
+            kind,
+            lead: "lead".into(),
+            update: "u".into(),
+            risk: None,
+            command: None,
+        })?;
+        let old_card: V010CardView = serde_json::from_value(card_value.clone())?;
+        let expected_outcome = !matches!(kind, CardKind::Question | CardKind::Approval);
+        assert_eq!(
+            matches!(old_card.kind, V010CardKind::Outcome),
+            expected_outcome
+        );
+        assert_eq!(serde_json::from_value::<CardView>(card_value)?.kind, kind);
+    }
+
+    let mate = MateView {
+        id: "m".into(),
+        target: NavigationTarget::Global,
+        name: "Orbist".into(),
+        login_mode: "oauth".into(),
+        draft: None,
+        history: Vec::new(),
+        crew: Vec::new(),
+        recalled: Vec::new(),
+        shared_instructions: String::new(),
+        private_instructions: String::new(),
+        spec_path: String::new(),
+    };
+    let mate_old: V010MateView = serde_json::from_value(serde_json::to_value(mate)?)?;
+    assert!(mate_old.crew.is_empty());
+    Ok(())
+}

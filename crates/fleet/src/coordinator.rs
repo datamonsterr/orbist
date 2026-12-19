@@ -9,7 +9,7 @@ use orbist_protocol::{
     Advertisement, AttemptReport, AttemptState, DEVICE_CONTROL, DriverReport, HealthReport,
     Heartbeat, HomePin, IdentityProof, Message, NodeKey, PairingAccept, PairingOffer, PeerIdentity,
     Progress, ProtocolError, ProtocolVersion, Refusal, Role, Timestamp, Transcript,
-    fleet::DiscoveredDevice, negotiate, nonce,
+    fleet::DiscoveredDevice, negotiate, nonce, version_skew_detail,
 };
 use orbist_store::{Change, Record, Scope, StoreError};
 use serde::{Deserialize, Serialize};
@@ -250,6 +250,17 @@ impl Coordinator {
         message: Message,
         now: Timestamp,
     ) -> Result<Message, Refusal> {
+        orbist_trace::skip!("Delegates to receive_detailed which records the message");
+        self.receive_detailed(session, message, now)
+            .map_err(|refusal| refusal.reason)
+    }
+
+    pub(crate) fn receive_detailed(
+        &mut self,
+        session: &mut Session,
+        message: Message,
+        now: Timestamp,
+    ) -> Result<Message, WireRefusal> {
         orbist_trace::event!("coordinator.message_received", "node": session.peer.node_key.0.clone());
         self.generation()?;
         self.clock = self.clock.max(now);
@@ -277,6 +288,7 @@ impl Coordinator {
             Message::ProgressRequest { attempt, steps } => {
                 self.check_session(session)?;
                 self.progress(session, attempt, steps)
+                    .map_err(WireRefusal::from)
             }
             Message::ControlReport {
                 id,
@@ -294,8 +306,10 @@ impl Coordinator {
                 self.drivers.insert(session.peer.node_key.clone(), reported);
                 Ok(self.next_for(session))
             }
-            Message::WorkPoll(poll) => self.work_poll(session, *poll, now),
-            Message::WorkBatch(_) => Err(Refusal::OutOfScope),
+            Message::WorkPoll(poll) => self
+                .work_poll(session, *poll, now)
+                .map_err(WireRefusal::from),
+            Message::WorkBatch(_) => Err(Refusal::OutOfScope.into()),
             Message::ProgressReport { .. }
             | Message::Control(_)
             | Message::Challenge { .. }
@@ -305,7 +319,7 @@ impl Coordinator {
             | Message::AssignmentWithdrawn { .. }
             | Message::AssignmentOffer { .. }
             | Message::ReconcileRequest { .. }
-            | Message::Idle => Err(Refusal::Unauthenticated),
+            | Message::Idle => Err(Refusal::Unauthenticated.into()),
         }
     }
 
@@ -859,7 +873,8 @@ impl Coordinator {
         session: &mut Session,
         accept: &PairingAccept,
         now: Timestamp,
-    ) -> Result<Message, Refusal> {
+    ) -> Result<Message, WireRefusal> {
+        orbist_trace::event!("coordinator.enroll_attempt", "role": accept.role);
         let node = session.peer.node_key.clone();
         let offer = self
             .offers
@@ -876,19 +891,19 @@ impl Coordinator {
         let retry = offer.used_by.as_ref() == Some(&node)
             && member.is_some_and(|member| member.device_key == accept.proof.device_key);
         if offer.used_by.is_some() && !retry {
-            return Err(Refusal::CredentialReused);
+            return Err(Refusal::CredentialReused.into());
         }
         if !retry && now >= offer.expires_at {
-            return Err(Refusal::CredentialExpired);
+            return Err(Refusal::CredentialExpired.into());
         }
         if offer.device_name != session.peer.device_name
             || offer.role != accept.role
             || offer.pin.as_ref().is_some_and(|pin| pin != &node)
         {
-            return Err(Refusal::OutOfScope);
+            return Err(Refusal::OutOfScope.into());
         }
         if !retry && member.is_some() {
-            return Err(Refusal::DuplicateEnrollment);
+            return Err(Refusal::DuplicateEnrollment.into());
         }
         let route = accept
             .advertisement
@@ -901,7 +916,7 @@ impl Coordinator {
         if let Some(member) = member.filter(|_| retry) {
             let role = member.role;
             self.admit(session, &advertisement);
-            return self.welcome(advertisement, role);
+            return self.welcome(advertisement, role).map_err(WireRefusal::from);
         }
         let mut offer = offer.clone();
         offer.used_by = Some(node.clone());
@@ -933,6 +948,7 @@ impl Coordinator {
         orbist_trace::event!("fleet.enrolled", "role": accept.role);
         self.admit(session, &advertisement);
         self.welcome(advertisement, accept.role)
+            .map_err(WireRefusal::from)
     }
 
     fn authenticate(
@@ -942,16 +958,17 @@ impl Coordinator {
         advertisement: &Advertisement,
         proof: &IdentityProof,
         now: Timestamp,
-    ) -> Result<Message, Refusal> {
+    ) -> Result<Message, WireRefusal> {
+        orbist_trace::event!("coordinator.authenticate_attempt", "role": role);
         let member = self
             .members
             .get_mut(&session.peer.node_key)
             .ok_or(Refusal::NotEnrolled)?;
         if member.revoked {
-            return Err(Refusal::Revoked);
+            return Err(Refusal::Revoked.into());
         }
         if member.device_key != proof.device_key {
-            return Err(Refusal::InvalidProof);
+            return Err(Refusal::InvalidProof.into());
         }
         let assigned = member.role;
         let address = advertisement.address;
@@ -959,10 +976,8 @@ impl Coordinator {
         let advertisement = Self::verify(session, role, advertisement, proof)?;
         assigned
             .access()
-            .window()
-            .contains(&advertisement.version.major)
-            .then_some(())
-            .ok_or(Refusal::MajorOutOfWindow)?;
+            .admit(advertisement.version.major)
+            .map_err(|error| skew_refusal(error, assigned))?;
         if Duration::from_millis(now.0.saturating_sub(member.last_seen.0)) > HEARTBEAT_TIMEOUT {
             orbist_trace::event!("fleet.reconnected", "role": assigned);
         }
@@ -994,6 +1009,7 @@ impl Coordinator {
         }
         self.admit(session, &advertisement);
         self.welcome(advertisement, assigned)
+            .map_err(WireRefusal::from)
     }
 
     fn verify(
@@ -1001,7 +1017,7 @@ impl Coordinator {
         role: Role,
         remote: &Advertisement,
         proof: &IdentityProof,
-    ) -> Result<Advertisement, Refusal> {
+    ) -> Result<Advertisement, WireRefusal> {
         orbist_trace::skip!("Authentication proofs stay out of device traces");
         let transcript = Transcript {
             nonce: &session.nonce,
@@ -1009,13 +1025,14 @@ impl Coordinator {
             role,
         };
         if !proof.verifies(&transcript) {
-            return Err(Refusal::InvalidProof);
+            return Err(Refusal::InvalidProof.into());
         }
         let local = Advertisement {
             route: remote.route.clone(),
             ..Advertisement::new(ProtocolVersion::CURRENT, CAPABILITIES)
         };
-        let negotiated = negotiate(&local, remote, role).map_err(|_| Refusal::MajorOutOfWindow)?;
+        let negotiated =
+            negotiate(&local, remote, role).map_err(|error| skew_refusal(error, role))?;
         Ok(Advertisement {
             address: None,
             route: remote.route.clone(),
@@ -1282,6 +1299,38 @@ impl Coordinator {
 
 fn unavailable<E>(_: E) -> Refusal {
     Refusal::StorageUnavailable
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WireRefusal {
+    pub reason: Refusal,
+    pub detail: Option<String>,
+}
+
+impl From<Refusal> for WireRefusal {
+    fn from(reason: Refusal) -> Self {
+        orbist_trace::skip!("Wraps a protocol refusal without extra detail");
+        Self {
+            reason,
+            detail: None,
+        }
+    }
+}
+
+fn skew_refusal(error: ProtocolError, role: Role) -> WireRefusal {
+    orbist_trace::skip!("Pure conversion of version skew error into a detailed refusal");
+    let detail = match error {
+        ProtocolError::MajorOutOfWindow {
+            offered,
+            floor,
+            ceiling,
+        } => Some(version_skew_detail(offered, floor, ceiling, Some(role))),
+        _ => None,
+    };
+    WireRefusal {
+        reason: Refusal::MajorOutOfWindow,
+        detail,
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

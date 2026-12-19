@@ -3,11 +3,11 @@
 use std::net::SocketAddr;
 
 use orbist_domain::tasks::{AttemptId, AttemptRef, TaskId};
-use orbist_fleet::{Coordinator, Device, Liveness, SessionError, exchange};
-use orbist_net::{MemoryNetwork, MemoryTransport, NetError, Transport};
+use orbist_fleet::{Coordinator, Device, Liveness, SessionError, exchange, serve};
+use orbist_net::{Connection, MemoryNetwork, MemoryTransport, NetError, Transport};
 use orbist_protocol::{
-    AttemptState, DeviceKey, NodeKey, PeerIdentity, ProtocolVersion, Refusal, Role, TailnetId,
-    Timestamp, VIEW_FLOOR,
+    Advertisement, AttemptState, DeviceKey, Envelope, Message, NodeKey, PeerIdentity,
+    ProtocolVersion, Refusal, Role, TailnetId, Timestamp, Transcript, VIEW_FLOOR,
 };
 
 const HOME: u8 = 1;
@@ -87,7 +87,9 @@ impl Rig {
 
 fn refused(result: Result<(), SessionError>) -> Refusal {
     match result {
-        Err(SessionError::Refused(refusal)) => refusal,
+        Err(SessionError::Refused {
+            reason: refusal, ..
+        }) => refusal,
         other => panic!("expected refusal, got {other:?}"),
     }
 }
@@ -388,10 +390,119 @@ async fn older_view_peer_joins_but_older_worker_is_refused() {
     let mut worker = rig.peer("box", "acme", 3, Role::Worker);
     worker.device.set_version(older);
     rig.offer("box", Role::Worker, &mut worker);
-    assert_eq!(
-        refused(rig.sync(&mut worker, 0).await),
-        Refusal::MajorOutOfWindow
+    let older_err = rig.sync(&mut worker, 0).await.unwrap_err();
+    assert!(matches!(
+        older_err,
+        SessionError::Refused {
+            reason: Refusal::MajorOutOfWindow,
+            detail: Some(_),
+        }
+    ));
+    let older_text = older_err.to_string();
+    assert!(older_text.contains("15"), "{older_text}");
+    assert!(older_text.contains("16"), "{older_text}");
+    assert!(older_text.contains("update the worker"), "{older_text}");
+
+    let mut newer = rig.peer("next", "acme", 4, Role::Worker);
+    newer.device.set_version(ProtocolVersion {
+        major: ProtocolVersion::CURRENT.major + 1,
+        minor: 0,
+    });
+    rig.offer("next", Role::Worker, &mut newer);
+    let newer_err = rig.sync(&mut newer, 0).await.unwrap_err();
+    assert!(matches!(
+        newer_err,
+        SessionError::Refused {
+            reason: Refusal::MajorOutOfWindow,
+            detail: Some(_),
+        }
+    ));
+    let newer_text = newer_err.to_string();
+    assert!(newer_text.contains("17"), "{newer_text}");
+    assert!(newer_text.contains("16"), "{newer_text}");
+    assert!(
+        newer_text.contains("update the coordinator"),
+        "{newer_text}"
     );
+}
+
+#[tokio::test]
+async fn enrolled_worker_claiming_phone_role_at_older_major_keeps_worker_detail() {
+    let mut rig = Rig::new();
+    let key = DeviceKey::generate().unwrap();
+    let secret = key.secret();
+    let transport = rig.network.bind(identity("box", "acme"), address(2));
+    let mut peer = Peer {
+        device: Device::new(key, Role::Worker),
+        transport,
+    };
+    rig.offer("box", Role::Worker, &mut peer);
+    rig.sync(&mut peer, 0).await.unwrap();
+
+    let home_identity = rig.home.local_identity().clone();
+    let server = async {
+        let mut connection = rig.home.accept().await.unwrap();
+        serve(&mut rig.coordinator, &mut connection, Timestamp(1)).await
+    };
+    let client = async {
+        let mut connection = peer
+            .transport
+            .connect(address(HOME), &home_identity)
+            .await
+            .unwrap();
+        let Envelope {
+            message: Message::Challenge { nonce },
+            ..
+        } = Envelope::decode(&connection.receive().await.unwrap()).unwrap()
+        else {
+            panic!("expected challenge");
+        };
+        let proof = DeviceKey::from_secret(&secret)
+            .prove(&Transcript {
+                nonce: &nonce,
+                identity: peer.transport.local_identity(),
+                role: Role::Phone,
+            })
+            .unwrap();
+        let hello = Message::Hello {
+            role: Role::Phone,
+            advertisement: Advertisement::new(
+                ProtocolVersion {
+                    major: VIEW_FLOOR,
+                    minor: 0,
+                },
+                &[],
+            ),
+            proof,
+        };
+        connection
+            .send(Envelope::new(hello).encode().unwrap())
+            .await
+            .unwrap();
+        Envelope::decode(&connection.receive().await.unwrap())
+            .unwrap()
+            .message
+    };
+    let (served, reply) = tokio::join!(server, client);
+    let err = served.unwrap_err();
+    assert!(matches!(
+        err,
+        SessionError::Refused {
+            reason: Refusal::MajorOutOfWindow,
+            detail: Some(_),
+        }
+    ));
+    let text = err.to_string();
+    assert!(text.contains("15"), "{text}");
+    assert!(text.contains("16"), "{text}");
+    assert!(text.contains("update the worker"), "{text}");
+    assert!(matches!(
+        reply,
+        Message::Refused {
+            reason: Refusal::MajorOutOfWindow,
+            detail: Some(detail),
+        } if detail.contains("15") && detail.contains("16") && detail.contains("update the worker")
+    ));
 }
 
 #[tokio::test]

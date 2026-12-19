@@ -1408,7 +1408,7 @@ async fn session<C: Connection>(
             orbist_trace::out!("session {name}: ok");
         }
         Ok(Err(error)) => {
-            orbist_trace::event!("fleet.session_error", "refused": matches!(error, SessionError::Refused(_)));
+            orbist_trace::event!("fleet.session_error", "refused": matches!(error, SessionError::Refused { .. }));
             orbist_trace::out!("session {name}: {error}");
             contacts.failed(&node, now().0, error.to_string());
         }
@@ -1677,12 +1677,12 @@ async fn work<T: Transport>(
             }
             Err(error) => {
                 connection(match error {
-                    SessionError::Refused(_) => "refused",
+                    SessionError::Refused { .. } => "refused",
                     SessionError::NotLeader { .. } => "not_leader",
                     _ => "disconnected",
                 });
                 if once
-                    || matches!(error, SessionError::Refused(reason) if !matches!(reason, Refusal::StorageUnavailable | Refusal::StaleGeneration))
+                    || matches!(error, SessionError::Refused { reason, .. } if !matches!(reason, Refusal::StorageUnavailable | Refusal::StaleGeneration))
                 {
                     return Err(error.into());
                 }

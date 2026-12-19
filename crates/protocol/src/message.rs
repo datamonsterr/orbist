@@ -118,6 +118,8 @@ pub enum Message {
     },
     Refused {
         reason: Refusal,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
     },
     Heartbeat(Heartbeat),
     DriversFound {

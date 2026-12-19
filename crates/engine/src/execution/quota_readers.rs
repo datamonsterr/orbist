@@ -27,6 +27,44 @@ pub struct HarnessSnapshot {
     pub models: Vec<Model>,
 }
 
+pub trait QuotaTransport: Send + Sync {
+    fn read_snapshot(
+        &self,
+        harness: Harness,
+        account: &str,
+        include_models: bool,
+    ) -> Result<HarnessSnapshot, String>;
+}
+
+#[derive(Debug, Clone)]
+pub struct HarnessQuotaTransport {
+    data: PathBuf,
+    programs: Programs,
+}
+
+impl HarnessQuotaTransport {
+    #[must_use]
+    pub fn new(data: PathBuf, programs: Programs) -> Self {
+        orbist_trace::skip!("Pure constructor for harness quota transport");
+        Self { data, programs }
+    }
+}
+
+impl QuotaTransport for HarnessQuotaTransport {
+    fn read_snapshot(
+        &self,
+        harness: Harness,
+        account: &str,
+        include_models: bool,
+    ) -> Result<HarnessSnapshot, String> {
+        orbist_trace::skip!(
+            "Delegates to HarnessQuotaReader::read_snapshot which traces completion"
+        );
+        HarnessQuotaReader::new(harness, self.data.clone(), self.programs.clone())
+            .read_snapshot(account, include_models)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct HarnessQuotaReader {
     harness: Harness,

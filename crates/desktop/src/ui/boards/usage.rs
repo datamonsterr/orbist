@@ -634,6 +634,22 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     let view = state.usage;
     let board = shell.sources().usage(state.period, view.work);
     let mut body = vec![controls(shell, state, &board, cx)];
+    if let Some(as_of) = &board.stale_as_of {
+        let stale_label = tr!("Readings stale");
+        let as_of_label = tr!("as of {a0}", a0 = as_of);
+        body.push(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .text_size(size_of(12.0))
+                .text_color(theme::quiet())
+                .child(super::label(stale_label).child(mono(stale_label, 12.0)))
+                .child("·")
+                .child(super::label(as_of_label.clone()).child(mono(as_of_label, 12.0)))
+                .into_any_element(),
+        );
+    }
     if state.menu.as_deref() == Some("wrapped") {
         let recap = board.work.iter().max_by_key(|work| work.share).map_or_else(
             || tr!("No usage in this period").to_owned(),

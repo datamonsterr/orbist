@@ -367,7 +367,10 @@ async fn emergency_revocation_is_immediate_for_lost_device_despite_blockers() ->
     );
     assert!(matches!(
         sync_worker(&mut restarted, "lost-laptop", &mut device, Timestamp(400)).await,
-        Err(SessionError::Refused(Refusal::Revoked))
+        Err(SessionError::Refused {
+            reason: Refusal::Revoked,
+            ..
+        })
     ));
     assert!(matches!(
         execution::transfer_lease(&mut Journal(&mut restarted), "acct-lost", "backup-host", 1),

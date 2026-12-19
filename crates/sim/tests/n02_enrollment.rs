@@ -39,9 +39,10 @@ async fn exercise_builtin_join() -> Result<(), Box<dyn std::error::Error>> {
     sim.sync("worker").await?;
     assert!(matches!(
         sim.enroll("worker", &offer).await,
-        Err(SimError::Session(SessionError::Refused(
-            Refusal::CredentialReused
-        )))
+        Err(SimError::Session(SessionError::Refused {
+            reason: Refusal::CredentialReused,
+            ..
+        }))
     ));
     sim.act("worker", Action::IdentityFault("wrong pin"))?;
     assert!(sim.sync("worker").await.is_err());
@@ -60,9 +61,10 @@ async fn deny_shared_tailnet_node() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = Sim::live(Backend::System)?;
     assert!(matches!(
         sim.pair("foreign").await,
-        Err(SimError::Session(SessionError::Refused(
-            Refusal::ForeignTailnet
-        )))
+        Err(SimError::Session(SessionError::Refused {
+            reason: Refusal::ForeignTailnet,
+            ..
+        }))
     ));
     assert_eq!(sim.liveness("foreign"), None);
     assert!(sim.assign("foreign", &attempt("t", "a")).is_err());
@@ -225,7 +227,10 @@ async fn reject_revoked_reconnect() -> Result<(), Box<dyn std::error::Error>> {
     sim.heal("home", "worker");
     assert!(matches!(
         sim.sync("worker").await,
-        Err(SimError::Session(SessionError::Refused(Refusal::Revoked)))
+        Err(SimError::Session(SessionError::Refused {
+            reason: Refusal::Revoked,
+            ..
+        }))
     ));
     assert!(matches!(
         sim.assign("worker", &attempt("new", "1")),

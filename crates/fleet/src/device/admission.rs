@@ -29,12 +29,13 @@ impl Device {
         }
         current
             .authorize(&home.0, generation, &local.0)
-            .map_err(|reason| {
-                SessionError::Refused(if reason == AdmitRefusal::WrongWorker {
+            .map_err(|reason| SessionError::Refused {
+                reason: if reason == AdmitRefusal::WrongWorker {
                     Refusal::OutOfScope
                 } else {
                     Refusal::StaleGeneration
-                })
+                },
+                detail: None,
             })?;
         *worker = current;
         Ok(())
@@ -120,10 +121,10 @@ impl Device {
         digest: [u8; 32],
     ) -> Result<AdmitDecision, SessionError> {
         orbist_trace::event!("device.order_admission", "task": attempt.task_id.0, "attempt": attempt.attempt_id.0);
-        let home = self
-            .session
-            .as_ref()
-            .ok_or(SessionError::Refused(Refusal::Unauthenticated))?;
+        let home = self.session.as_ref().ok_or(SessionError::Refused {
+            reason: Refusal::Unauthenticated,
+            detail: None,
+        })?;
         let existing = self.launches.get(attempt).map(|launch| &launch.decision);
         let decision = match self.reserve(
             home,
@@ -234,17 +235,26 @@ impl Device {
     ) -> Result<Message, SessionError> {
         orbist_trace::event!("device.order_offered", "task": attempt.task_id.0, "attempt": attempt.attempt_id.0);
         if !self.role.runs_work() {
-            return Err(SessionError::Refused(Refusal::OutOfScope));
+            return Err(SessionError::Refused {
+                reason: Refusal::OutOfScope,
+                detail: None,
+            });
         }
         if self.launches.contains_key(&attempt) {
-            return Err(SessionError::Refused(Refusal::AttemptAlreadyAssigned));
+            return Err(SessionError::Refused {
+                reason: Refusal::AttemptAlreadyAssigned,
+                detail: None,
+            });
         }
         let accepted = if let Some(state) = on_offer(self.attempt(&attempt)) {
             let digest =
                 Sha256::digest(serde_json::to_vec(&attempt).map_err(ReplicaError::from)?).into();
             let row = self
                 .reserve(home, local, digest, None, self.capacity)
-                .map_err(|_| SessionError::Refused(Refusal::OutOfScope))?;
+                .map_err(|_| SessionError::Refused {
+                    reason: Refusal::OutOfScope,
+                    detail: None,
+                })?;
             if let TargetAnswer::Settled(Outcome::NotStarted { reason, .. }) = row.answer(&digest) {
                 self.note_attempt(&attempt, AttemptState::Failed { reason }, None)?;
                 false

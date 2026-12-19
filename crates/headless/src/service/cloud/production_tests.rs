@@ -1445,6 +1445,52 @@ fn strict_offline_and_privacy_modes_block_expected_network_paths() {
         }
     }
 
+    struct QuotaStubHost;
+    impl orbist_engine::execution::Host for QuotaStubHost {
+        fn probe(
+            &mut self,
+            _harness: orbist_engine::execution::Harness,
+        ) -> Option<orbist_engine::execution::Probe> {
+            Some(orbist_engine::execution::Probe {
+                version: "1.0.0".into(),
+                methods: vec![orbist_engine::execution::Method::Subscription],
+            })
+        }
+        fn authenticate(
+            &mut self,
+            _harness: orbist_engine::execution::Harness,
+            _method: orbist_engine::execution::Method,
+        ) -> orbist_engine::execution::Authentication {
+            orbist_engine::execution::Authentication::Identity("codex-1".into())
+        }
+    }
+
+    struct RecordingQuota {
+        calls: Arc<AtomicUsize>,
+        resets_at: u64,
+    }
+    impl orbist_engine::execution::QuotaTransport for RecordingQuota {
+        fn read_snapshot(
+            &self,
+            _harness: orbist_engine::execution::Harness,
+            _account: &str,
+            _include_models: bool,
+        ) -> std::result::Result<orbist_engine::execution::HarnessSnapshot, String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(orbist_engine::execution::HarnessSnapshot {
+                reading: Some(orbist_engine::execution::Reading {
+                    window: 1,
+                    remaining: 60,
+                    limit: Some(100),
+                    resets_at: Some(self.resets_at),
+                    window_ms: Some(5 * 3_600_000),
+                    percentage: true,
+                }),
+                models: Vec::new(),
+            })
+        }
+    }
+
     let mut trace = orbist_trace::subscribe();
     let folder = tempfile::tempdir().unwrap();
     let mut runtime = Runtime::open(folder.path()).unwrap();
@@ -1467,6 +1513,22 @@ fn strict_offline_and_privacy_modes_block_expected_network_paths() {
         cloud::Store::create(&folder.path().join("managed.store"), managed, Id::default()).unwrap(),
     ));
     let (mut home, mut service) = open_with(folder.path(), runtime);
+    let scrubber = orbist_engine::execution::Scrubber::new([]).unwrap();
+    orbist_engine::execution::connect(
+        &mut orbist_engine::desktop::Journal(&mut home),
+        &mut QuotaStubHost,
+        &scrubber,
+        orbist_engine::execution::Harness::Codex,
+        orbist_engine::execution::Method::Subscription,
+    )
+    .unwrap();
+    let quota_calls = Arc::new(AtomicUsize::new(0));
+    let quota_transport: Arc<dyn orbist_engine::execution::QuotaTransport> =
+        Arc::new(RecordingQuota {
+            calls: Arc::clone(&quota_calls),
+            resets_at: crate::service::view::millis() + 3 * 3_600_000,
+        });
+    service.set_quota_transport(Arc::clone(&quota_transport));
 
     let to_privacy =
         LocalRequest::SetNetworkMode(Change::new(&current(&service), NetworkMode::Privacy))
@@ -1500,6 +1562,23 @@ fn strict_offline_and_privacy_modes_block_expected_network_paths() {
         Reply::Refused { .. }
     ));
     assert_eq!(oidc_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        call(&mut home, &mut service, LocalRequest::RefreshQuota),
+        Reply::Done
+    );
+    assert_eq!(quota_calls.load(Ordering::SeqCst), 1);
+    let first_standing = orbist_engine::execution::standing(
+        &orbist_engine::desktop::Journal(&mut home),
+        "codex-1",
+        crate::service::view::millis(),
+    )
+    .unwrap();
+    assert_eq!(
+        first_standing.allowance,
+        orbist_engine::execution::Allowance::Fresh(60)
+    );
+    let read_at = first_standing.read_at;
+    assert!(read_at.is_some());
 
     let to_offline =
         LocalRequest::SetNetworkMode(Change::new(&current(&service), NetworkMode::Offline))
@@ -1508,6 +1587,36 @@ fn strict_offline_and_privacy_modes_block_expected_network_paths() {
         call(&mut home, &mut service, to_offline),
         Reply::Cloud(_)
     ));
+    let after_offline = orbist_engine::execution::standing(
+        &orbist_engine::desktop::Journal(&mut home),
+        "codex-1",
+        crate::service::view::millis(),
+    )
+    .unwrap();
+    assert_eq!(
+        after_offline.allowance,
+        orbist_engine::execution::Allowance::Stale(60)
+    );
+    assert_eq!(after_offline.read_at, read_at);
+    let before_quota = quota_calls.load(Ordering::SeqCst);
+    service.reset_quota_poll();
+    service.advance(&mut home);
+    assert!(matches!(
+        call(&mut home, &mut service, LocalRequest::RefreshQuota),
+        Reply::Refused { .. }
+    ));
+    assert_eq!(quota_calls.load(Ordering::SeqCst), before_quota);
+    let stale_standing = orbist_engine::execution::standing(
+        &orbist_engine::desktop::Journal(&mut home),
+        "codex-1",
+        crate::service::view::millis(),
+    )
+    .unwrap();
+    assert_eq!(
+        stale_standing.allowance,
+        orbist_engine::execution::Allowance::Stale(60)
+    );
+    assert_eq!(stale_standing.read_at, read_at);
     assert!(!service.network_gate().allows_network());
     assert_eq!(
         service.network_gate().allow_diagnostics(),
@@ -1601,13 +1710,41 @@ fn strict_offline_and_privacy_modes_block_expected_network_paths() {
             row["event"] == "network.blocked" && row["fields"]["surface"] == "sign_in"
         })
     );
+    assert!(
+        events
+            .iter()
+            .filter(|row| {
+                row["event"] == "network.blocked" && row["fields"]["surface"] == "quota"
+            })
+            .count()
+            >= 2
+    );
 
     drop((home, service));
     let reopened = Runtime::open(folder.path()).unwrap();
-    let (_home2, service2) = open_with(folder.path(), reopened);
+    let (mut home2, mut service2) = open_with(folder.path(), reopened);
     assert_eq!(current(&service2).network, NetworkMode::Offline);
     assert_eq!(service2.network_gate().mode(), NetworkMode::Offline);
-    drop(service2);
+    service2.set_quota_transport(quota_transport);
+    service2.reset_quota_poll();
+    service2.advance(&mut home2);
+    assert!(matches!(
+        call(&mut home2, &mut service2, LocalRequest::RefreshQuota),
+        Reply::Refused { .. }
+    ));
+    assert_eq!(quota_calls.load(Ordering::SeqCst), before_quota);
+    let reopened_standing = orbist_engine::execution::standing(
+        &orbist_engine::desktop::Journal(&mut home2),
+        "codex-1",
+        crate::service::view::millis(),
+    )
+    .unwrap();
+    assert_eq!(
+        reopened_standing.allowance,
+        orbist_engine::execution::Allowance::Stale(60)
+    );
+    assert_eq!(reopened_standing.read_at, read_at);
+    drop((home2, service2));
 }
 
 #[test]

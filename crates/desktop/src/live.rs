@@ -989,6 +989,15 @@ impl LiveWorkspace {
             view.and_then(|view| view.mates.iter().find(|mate| mate.id == id));
         let mut crew = Vec::new();
         let mut cards = self.mcp_cards(&target);
+        let project_title = project.map_or("Global", |project| project.settings.name.as_str());
+        for (_, row) in self
+            .projected_cards
+            .iter()
+            .filter(|(_, row)| row.task == id && row.kind == CardKind::Drift)
+        {
+            cards.push(cards::render(row, project_title, &self.home.computer));
+            self.updates.insert(row.id.clone(), row.update.clone());
+        }
         for task in seen.map_or(&[][..], |mate| &mate.crew) {
             let key = task.task.clone();
             let run = view.and_then(|view| view.runs.iter().find(|run| run.task == key));

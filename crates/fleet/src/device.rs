@@ -82,7 +82,10 @@ pub(crate) fn wall_ms() -> Result<u64, SessionError> {
         .duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
-        .ok_or(SessionError::Refused(Refusal::Revoked))
+        .ok_or(SessionError::Refused {
+            reason: Refusal::Revoked,
+            detail: None,
+        })
 }
 
 impl Device {
@@ -424,7 +427,10 @@ impl Device {
             return Err(SessionError::from_reply(reply));
         };
         if !admits_generation(self.generation, generation) {
-            return Err(SessionError::Refused(Refusal::StaleGeneration));
+            return Err(SessionError::Refused {
+                reason: Refusal::StaleGeneration,
+                detail: None,
+            });
         }
         self.authenticate(home, local, generation)?;
         self.generation = generation;
@@ -501,7 +507,10 @@ impl Device {
             .await?;
         match self.receive(connection).await? {
             Message::WorkBatch(batch) if batch.generation != self.generation => {
-                Err(SessionError::Refused(Refusal::StaleGeneration))
+                Err(SessionError::Refused {
+                    reason: Refusal::StaleGeneration,
+                    detail: None,
+                })
             }
             Message::WorkBatch(batch)
                 if batch
@@ -509,7 +518,10 @@ impl Device {
                     .as_ref()
                     .is_some_and(|order| order.worker != local.node_key) =>
             {
-                Err(SessionError::Refused(Refusal::OutOfScope))
+                Err(SessionError::Refused {
+                    reason: Refusal::OutOfScope,
+                    detail: None,
+                })
             }
             Message::WorkBatch(batch) => Ok(Some(*batch)),
             other => Err(SessionError::from_reply(other)),

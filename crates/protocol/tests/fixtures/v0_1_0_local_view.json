@@ -1,0 +1,50 @@
+{
+  "selected": "global",
+  "mates": [
+    {
+      "id": "mate-global",
+      "target": "global",
+      "name": "Orbist",
+      "login_mode": "oauth",
+      "draft": null,
+      "history": [],
+      "crew": [
+        {
+          "task": "task-1",
+          "title": "Blocked task",
+          "status": "queued",
+          "note": "Waiting on upstream"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "id": "card-1",
+      "task": "task-1",
+      "kind": "outcome",
+      "lead": "Task summary",
+      "update": "u1"
+    }
+  ],
+  "notices": [],
+  "runs": [
+    {
+      "task": "task-1",
+      "status": "queued",
+      "detail": "waiting",
+      "account": "acct-1",
+      "provider": "claude",
+      "started": 1,
+      "ended": 0,
+      "tools": 0,
+      "tool_limit": 8,
+      "tools_held": false
+    }
+  ],
+  "approvals": [],
+  "turns": [],
+  "decisions": [],
+  "logins": [],
+  "machines": []
+}

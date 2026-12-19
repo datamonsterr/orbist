@@ -136,6 +136,7 @@ pub struct PhoneTask {
     pub project: String,
     pub started: u64,
     pub title: String,
+    #[serde(flatten, with = "crate::local::crew_status")]
     pub status: CrewStatus,
     pub note: String,
 }

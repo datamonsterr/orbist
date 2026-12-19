@@ -1388,6 +1388,7 @@ fn media_providers_configure_directly_without_an_account_and_withdraw(cx: &mut T
 
     let (shell, cx) = window(cx, &first);
     press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(2400.)));
     common::show_settings(&shell, cx, SettingsTab::Models);
     assert_seen(cx, &["Web search: Not set", "Helper: Image generation"]);
 
@@ -3061,6 +3062,7 @@ fn general_shows_live_choices_and_restores_them_after_restart(cx: &mut TestAppCo
                 "Remove the app: Uninstall Orbist…",
             ],
         );
+        press(cx, "tab");
         press(cx, "tab");
         press(cx, "tab");
         press(cx, "enter");

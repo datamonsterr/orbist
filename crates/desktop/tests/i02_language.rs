@@ -11,6 +11,7 @@ fn changing_the_language_translates_the_screen_and_comes_back(cx: &mut TestAppCo
     let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Appearance);
     assert_seen(cx, &["Back to the workspace", "Language: English"]);
     press(cx, "tab");
+    press(cx, "tab");
     press(cx, "enter");
     for &(name, code) in LOCALES.iter().skip(1) {
         assert_eq!(&*rust_i18n::locale(), code);

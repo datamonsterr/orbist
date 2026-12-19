@@ -60,11 +60,18 @@ fn layout() -> anyhow::Result<Layout<'static>> {
     ))?)
 }
 
+struct Edit {
+    path: PathBuf,
+    original: Vec<u8>,
+    kept: Option<Vec<u8>>,
+}
+
 #[derive(Default)]
 struct Plan {
     states: Vec<PathBuf>,
     directories: Vec<PathBuf>,
     files: Vec<PathBuf>,
+    edits: Vec<Edit>,
     accounts: Vec<String>,
     unit: Option<(Platform, PathBuf)>,
     task: bool,
@@ -90,8 +97,9 @@ impl Plan {
                 "Unrecognized ORBIST_DATA_DIR"
             );
         }
-        let config =
-            env::var_os("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), PathBuf::from);
+        let config = env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map_or_else(|| home.join(".config"), PathBuf::from);
         let mut plan = Self {
             states: vec![
                 data,
@@ -135,15 +143,29 @@ impl Plan {
         }
         if uninstall {
             let program = env::current_exe()?;
-            let share = env::var_os("XDG_DATA_HOME")
-                .map_or_else(|| home.join(".local/share"), PathBuf::from);
             plan.installation(
                 platform,
                 &program,
-                &share,
                 ReleaseHost::packaged(&program),
                 registered_uninstaller,
             )?;
+            if platform != Platform::Windows && plan.files.contains(&program) {
+                let zsh = env::var_os("ZDOTDIR")
+                    .filter(|v| !v.is_empty())
+                    .map_or_else(|| home.clone(), PathBuf::from);
+                plan.shell_paths(
+                    &home,
+                    &config,
+                    &zsh,
+                    program.parent().context("missing bin directory")?,
+                )?;
+                if platform == Platform::Linux {
+                    let share = env::var_os("XDG_DATA_HOME")
+                        .filter(|v| !v.is_empty())
+                        .map_or_else(|| home.join(".local/share"), PathBuf::from);
+                    plan.menu(&share, &program)?;
+                }
+            }
         }
         plan.files
             .retain(|path| path.is_file() || path.is_symlink());
@@ -171,7 +193,6 @@ impl Plan {
         &mut self,
         platform: Platform,
         program: &Path,
-        share: &Path,
         packaged: bool,
         registry: impl FnOnce(&Path) -> anyhow::Result<Option<PathBuf>>,
     ) -> anyhow::Result<()> {
@@ -193,8 +214,6 @@ impl Plan {
         }
         match platform {
             Platform::Linux => {
-                self.files.push(share.join(layout.linux.desktop));
-                self.files.push(share.join(layout.linux.icon));
                 if let Some(image) = env::var_os("APPIMAGE").map(PathBuf::from)
                     && let Some(mount) = env::var_os("APPDIR")
                     && program.starts_with(PathBuf::from(mount))
@@ -237,6 +256,86 @@ impl Plan {
         Ok(())
     }
 
+    fn shell_paths(
+        &mut self,
+        home: &Path,
+        config: &Path,
+        zsh: &Path,
+        bin: &Path,
+    ) -> anyhow::Result<()> {
+        orbist_trace::skip!("Shell profiles contain private user settings");
+        let bin = bin.display().to_string();
+        let export = format!("export PATH='{}':\"$PATH\"", bin.replace('\'', "'\\''"));
+        let fish = format!(
+            "fish_add_path --path '{}'",
+            bin.replace('\\', "\\\\").replace('\'', "\\'")
+        );
+        for (path, line) in [
+            (home.join(".bashrc"), &export),
+            (zsh.join(".zshrc"), &export),
+            (config.join("fish/conf.d/orbist.fish"), &fish),
+        ] {
+            if path.is_symlink() || !path.is_file() {
+                continue;
+            }
+            let original = fs::read(&path)?;
+            for suffix in ["", " (created)"] {
+                let block =
+                    format!("\n# >>> orbist PATH >>>\n{line}\n# <<< orbist PATH <<<{suffix}\n");
+                if let Some(start) = original
+                    .windows(block.len())
+                    .position(|w| w == block.as_bytes())
+                {
+                    let mut kept = original.clone();
+                    kept.drain(start..start + block.len());
+                    self.edits.push(Edit {
+                        path,
+                        original,
+                        kept: if kept.is_empty() && !suffix.is_empty() {
+                            None
+                        } else {
+                            Some(kept)
+                        },
+                    });
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn menu(&mut self, share: &Path, program: &Path) -> anyhow::Result<()> {
+        orbist_trace::skip!("Launcher contains private installation path");
+        let linux = layout()?.linux;
+        let exec = program
+            .display()
+            .to_string()
+            .replace('\\', "\\\\\\\\")
+            .replace('"', "\\\\\"")
+            .replace('$', "\\\\$")
+            .replace('`', "\\\\`")
+            .replace('%', "%%");
+        let entry = include_str!("../../../packaging/linux/orbist.desktop")
+            .replace("/usr/bin/orbist", &format!("\"{exec}\""))
+            + "StartupWMClass=orbist\n";
+        for (path, expected) in [
+            (share.join(linux.desktop), entry.as_str()),
+            (
+                share.join(linux.icon),
+                include_str!("../../desktop/assets/brand/app-icon.svg"),
+            ),
+        ] {
+            if !path.is_symlink() && path.is_file() && fs::read(&path)? == expected.as_bytes() {
+                self.edits.push(Edit {
+                    path,
+                    original: expected.as_bytes().to_vec(),
+                    kept: None,
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn validate(&self, home: &Path) -> anyhow::Result<()> {
         orbist_trace::skip!("Validate user paths without logging their contents");
         for path in self
@@ -244,6 +343,7 @@ impl Plan {
             .iter()
             .chain(&self.directories)
             .chain(&self.files)
+            .chain(self.edits.iter().map(|edit| &edit.path))
         {
             ensure!(
                 path.is_absolute()
@@ -289,6 +389,14 @@ impl Plan {
             .chain(&self.files)
         {
             writeln!(out, "  {}", path.display())?;
+        }
+        for edit in &self.edits {
+            let action = if edit.kept.is_some() {
+                "PATH block in "
+            } else {
+                ""
+            };
+            writeln!(out, "  {action}{}", edit.path.display())?;
         }
         for account in &self.accounts {
             writeln!(
@@ -377,6 +485,23 @@ impl Plan {
         }
         for dir in self.states.iter().chain(&self.directories) {
             fs::remove_dir_all(dir).with_context(|| format!("Remove {}", dir.display()))?;
+        }
+        for edit in &self.edits {
+            let path = &edit.path;
+            if path.is_symlink() || !path.is_file() || fs::read(path)? != edit.original {
+                continue;
+            }
+            if let Some(kept) = &edit.kept {
+                let mut temp = tempfile::NamedTempFile::new_in(
+                    path.parent().context("missing profile directory")?,
+                )?;
+                temp.as_file()
+                    .set_permissions(fs::metadata(path)?.permissions())?;
+                temp.write_all(kept)?;
+                temp.persist(path)?;
+            } else {
+                fs::remove_file(path)?;
+            }
         }
         for path in &self.files {
             if cfg!(windows) && *path == env::current_exe()? {
@@ -571,16 +696,74 @@ mod tests {
     }
 
     #[test]
+    fn uninstall_preserves_shell_bytes_and_modified_launcher() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let mut plan = Plan::default();
+        let before = b"# user\xff\r\nno newline";
+        for (name, line) in [
+            (".bashrc", "export PATH='/my bin':\"$PATH\""),
+            (".zshrc", "export PATH='/my bin':\"$PATH\""),
+            ("fish/conf.d/orbist.fish", "fish_add_path --path '/my bin'"),
+        ] {
+            let path = home.join(name);
+            fs::create_dir_all(path.parent().unwrap())?;
+            let block = format!("\n# >>> orbist PATH >>>\n{line}\n# <<< orbist PATH <<<\n");
+            fs::write(
+                path,
+                [before.as_slice(), block.as_bytes(), b"\n# later"].concat(),
+            )?;
+        }
+        plan.shell_paths(home, home, home, Path::new("/my bin"))?;
+        let entry = home.join(layout()?.linux.desktop);
+        let icon = home.join(layout()?.linux.icon);
+        fs::create_dir_all(entry.parent().unwrap())?;
+        fs::create_dir_all(icon.parent().unwrap())?;
+        fs::write(
+            &entry,
+            "[Desktop Entry]\nType=Application\nName=Orbist\nExec=\"/my bin/orbist\"\nIcon=orbist\nTerminal=false\nCategories=Development;\nStartupWMClass=orbist\n",
+        )?;
+        fs::write(
+            &icon,
+            include_bytes!("../../desktop/assets/brand/app-icon.svg"),
+        )?;
+        plan.menu(home, Path::new("/my bin/orbist"))?;
+        assert_eq!(plan.edits.len(), 5);
+        fs::write(&entry, "custom launcher")?;
+        plan.apply(|_| unreachable!())?;
+        assert_eq!(fs::read_to_string(entry)?, "custom launcher");
+        assert!(!icon.exists());
+        for name in [".bashrc", ".zshrc", "fish/conf.d/orbist.fish"] {
+            assert_eq!(
+                fs::read(home.join(name))?,
+                [before.as_slice(), b"\n# later"].concat()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn remove_created_profile_but_keep_preexisting_empty_file() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let block = "\n# >>> orbist PATH >>>\nexport PATH='/bin':\"$PATH\"\n# <<< orbist PATH <<<";
+        fs::write(home.join(".bashrc"), format!("{block} (created)\n"))?;
+        fs::write(home.join(".zshrc"), format!("{block}\n"))?;
+        let mut plan = Plan::default();
+        plan.shell_paths(home, home, home, Path::new("/bin"))?;
+        plan.apply(|_| unreachable!())?;
+        assert!(!home.join(".bashrc").exists());
+        assert_eq!(fs::read_to_string(home.join(".zshrc"))?, "");
+        Ok(())
+    }
+
+    #[test]
     fn installation_inventory() -> anyhow::Result<()> {
         for (platform, program, expected) in [
             (
                 Platform::Linux,
                 "/home/me/.local/bin/orbist",
-                vec![
-                    "bin/orbist",
-                    "applications/orbist.desktop",
-                    "icons/hicolor/scalable/apps/orbist.svg",
-                ],
+                vec!["bin/orbist"],
             ),
             (
                 Platform::MacOs,
@@ -602,7 +785,6 @@ mod tests {
             plan.installation(
                 platform,
                 Path::new(program),
-                Path::new("/home/me/.local/share"),
                 program.starts_with("/usr"),
                 |exe| Ok(Some(exe.with_file_name("unins000.exe"))),
             )?;

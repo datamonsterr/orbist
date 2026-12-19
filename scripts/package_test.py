@@ -143,7 +143,7 @@ class PackageTest(unittest.TestCase):
         }))
         installed = subprocess.run(
             ["sh", str(ROOT / "packaging/install/install.sh"), "--prefix", str(self.root / "prefix"), "--yes"],
-            env={**os.environ, "ORBIST_MANIFEST_URL": manifest.as_uri()},
+            env={**os.environ, "ORBIST_MANIFEST_URL": manifest.as_uri(), "XDG_DATA_HOME": str(self.root / "share")},
             capture_output=True, text=True, timeout=60,
         )
         self.assertEqual(installed.returncode, 0, installed.stderr)

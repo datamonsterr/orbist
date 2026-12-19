@@ -65,6 +65,12 @@ Pin a tag with `--version v1.2.3` or `--channel nightly --version v1.2.4-nightly
 
 Pass `--headless` to skip the desktop and `--yes` to skip confirmation when no terminal is available. Unix installs to `~/.local/bin/orbist` by default. PowerShell uses `-Channel`, `-Version`, `-Headless` and `-Yes`.
 
+The Linux desktop installer checks the staged binary with `--version` before replacing Orbist. If libraries are missing, run the suggested package command or use `--headless` on servers. Desktop installs add an application menu entry and icon except on WSL without a display.
+
+When the install directory is missing from `PATH`, the Unix installer offers to update bash, zsh or fish. Pass `--modify-path` to accept or `--no-modify-path` to decline. With `--yes` or no terminal it prints the command and leaves shell files alone. Preview with `--dry-run`. `orbist uninstall` removes the marked block and unchanged menu files.
+
+The menu entry lives in `applications/orbist.desktop` and the icon in `icons/hicolor/scalable/apps/orbist.svg` under `$XDG_DATA_HOME` (default `~/.local/share`). Shell setup appends one marked block to `~/.bashrc`, `$ZDOTDIR/.zshrc` (default `~/.zshrc`) or `fish/conf.d/orbist.fish` under `$XDG_CONFIG_HOME` (default `~/.config`). Symlinked profiles are skipped. For manual removal delete only the block between the Orbist PATH markers.
+
 For an always-on Unix machine, check that `curl`, `tar`, `awk` and either `sha256sum` or `shasum` are available, then run
 
 ```sh

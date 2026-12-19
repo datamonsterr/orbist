@@ -1181,6 +1181,8 @@ _version: 1
 "Tests": "Tests"
 "That card has changed: {error}": "That card has changed: {error}"
 "The Orbist service did not finish stopping. Quit Orbist and open it again.": "The Orbist service did not finish stopping. Quit Orbist and open it again."
+"The CLI did not print a usable sign-in link. Run the recovery command in a terminal, or enter the code if it asks for one.": "The CLI did not print a usable sign-in link. Run the recovery command in a terminal, or enter the code if it asks for one."
+"The CLI printed a sign-in link that Orbist refused to open. Run the recovery command in a terminal.": "The CLI printed a sign-in link that Orbist refused to open. Run the recovery command in a terminal."
 "The Orbist service is not connected": "The Orbist service is not connected"
 "The Orbist service sent an unexpected reply": "The Orbist service sent an unexpected reply"
 "The Orbist service stopped. Reconnecting…": "The Orbist service stopped. Reconnecting…"

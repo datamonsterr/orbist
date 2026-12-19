@@ -1163,6 +1163,8 @@ _version: 1
 "Tests": "測試"
 "That card has changed: {error}": "該卡片已變更：{error}"
 "The Orbist service did not finish stopping. Quit Orbist and open it again.": "Orbist 服務未能完全停止。請結束 Orbist 後重新開啟。"
+"The CLI did not print a usable sign-in link. Run the recovery command in a terminal, or enter the code if it asks for one.": "CLI 沒有輸出可用的登入連結。請在終端機中執行復原指令，或在提示時輸入代碼。"
+"The CLI printed a sign-in link that Orbist refused to open. Run the recovery command in a terminal.": "CLI 輸出的登入連結被 Orbist 拒絕開啟。請在終端機中執行復原指令。"
 "The Orbist service is not connected": "未連線 Orbist 服務"
 "The Orbist service sent an unexpected reply": "Orbist 服務返回了意外回應"
 "The Orbist service stopped. Reconnecting…": "Orbist 服務已停止。正在重新連線…"

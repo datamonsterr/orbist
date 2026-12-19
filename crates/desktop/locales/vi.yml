@@ -1163,6 +1163,8 @@ _version: 1
 "Tests": "Kiểm thử"
 "That card has changed: {error}": "Thẻ đó đã thay đổi: {error}"
 "The Orbist service did not finish stopping. Quit Orbist and open it again.": "Dịch vụ Orbist chưa dừng hẳn. Hãy thoát Orbist rồi mở lại."
+"The CLI did not print a usable sign-in link. Run the recovery command in a terminal, or enter the code if it asks for one.": "CLI không in liên kết đăng nhập dùng được. Hãy chạy lệnh khôi phục trong terminal, hoặc nhập mã nếu CLI yêu cầu."
+"The CLI printed a sign-in link that Orbist refused to open. Run the recovery command in a terminal.": "CLI đã in một liên kết đăng nhập mà Orbist từ chối mở. Hãy chạy lệnh khôi phục trong terminal."
 "The Orbist service is not connected": "Chưa kết nối dịch vụ Orbist"
 "The Orbist service sent an unexpected reply": "Dịch vụ Orbist trả về phản hồi bất thường"
 "The Orbist service stopped. Reconnecting…": "Dịch vụ Orbist đã dừng. Đang kết nối lại…"

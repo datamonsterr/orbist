@@ -1163,6 +1163,8 @@ _version: 1
 "Tests": "Tests"
 "That card has changed: {error}": "Diese Karte hat sich geändert: {error}"
 "The Orbist service did not finish stopping. Quit Orbist and open it again.": "Der Orbist-Dienst wurde nicht vollständig beendet. Beende Orbist und öffne es erneut."
+"The CLI did not print a usable sign-in link. Run the recovery command in a terminal, or enter the code if it asks for one.": "Die CLI hat keinen brauchbaren Anmeldelink ausgegeben. Führe den Wiederherstellungsbefehl in einem Terminal aus oder gib den Code ein, falls danach gefragt wird."
+"The CLI printed a sign-in link that Orbist refused to open. Run the recovery command in a terminal.": "Die CLI hat einen Anmeldelink ausgegeben, den Orbist nicht öffnet. Führe den Wiederherstellungsbefehl in einem Terminal aus."
 "The Orbist service is not connected": "Der Orbist-Dienst ist nicht verbunden"
 "The Orbist service sent an unexpected reply": "Der Orbist-Dienst hat unerwartet geantwortet"
 "The Orbist service stopped. Reconnecting…": "Der Orbist-Dienst wurde beendet. Verbindung wird wiederhergestellt…"

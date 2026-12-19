@@ -1163,6 +1163,8 @@ _version: 1
 "Tests": "테스트"
 "That card has changed: {error}": "카드가 변경됐어요: {error}"
 "The Orbist service did not finish stopping. Quit Orbist and open it again.": "Orbist 서비스가 완전히 중지되지 않았습니다. Orbist를 종료한 뒤 다시 여세요."
+"The CLI did not print a usable sign-in link. Run the recovery command in a terminal, or enter the code if it asks for one.": "CLI가 사용할 수 있는 로그인 링크를 출력하지 않았습니다. 터미널에서 복구 명령을 실행하거나 코드를 요청하면 입력하세요."
+"The CLI printed a sign-in link that Orbist refused to open. Run the recovery command in a terminal.": "CLI가 출력한 로그인 링크를 Orbist가 열지 않았습니다. 터미널에서 복구 명령을 실행하세요."
 "The Orbist service is not connected": "Orbist 서비스에 연결되지 않았어요"
 "The Orbist service sent an unexpected reply": "Orbist 서비스에서 예상치 못한 응답을 보냈어요"
 "The Orbist service stopped. Reconnecting…": "Orbist 서비스가 중지됐어요. 다시 연결 중…"

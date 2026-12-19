@@ -24,6 +24,8 @@ use orbist_protocol::{AccountSignInState, AccountSignInView};
 
 const KEPT_OUTPUT: usize = 64 * 1024;
 const PATIENCE: Duration = Duration::from_mins(15);
+const SILENCE: Duration = Duration::from_secs(15);
+const WRAP: usize = 1000;
 const STEP: Duration = Duration::from_millis(100);
 pub(crate) const NO_BROWSER: &str = if cfg!(unix) { "true" } else { "false" };
 
@@ -87,6 +89,7 @@ struct Progress {
     url: Option<String>,
     device_code: Option<String>,
     needs_code: bool,
+    declined: bool,
     tail: String,
     outcome: Option<Authentication>,
 }
@@ -102,6 +105,7 @@ struct Session {
     input: Option<Box<dyn Write + Send>>,
     device: bool,
     settled: Option<(AccountSignInState, String)>,
+    started: Instant,
 }
 
 impl Host for Session {
@@ -156,6 +160,18 @@ impl Session {
             .clone()
             .unwrap_or((AccountSignInState::Waiting, String::new()));
         let waiting = state == AccountSignInState::Waiting;
+        let linkless = waiting && progress.as_deref().is_some_and(|p| p.url.is_none());
+        let reason = if !linkless {
+            ""
+        } else if progress.as_deref().is_some_and(|p| p.declined) {
+            "link_refused"
+        } else if self.started.elapsed() >= SILENCE
+            || progress.as_deref().is_some_and(|p| p.needs_code)
+        {
+            "link_missing"
+        } else {
+            ""
+        };
         AccountSignInView {
             session: id.to_owned(),
             provider: self.vendor.provider.to_owned(),
@@ -164,6 +180,7 @@ impl Session {
             url: shown(|progress| progress.url.clone()).filter(|_| waiting),
             device_code: shown(|progress| progress.device_code.clone()).filter(|_| waiting),
             needs_code: waiting && progress.as_deref().is_some_and(|p| p.needs_code),
+            reason: reason.to_owned(),
             detail,
             recovery: self.recovery(),
             install: if state == AccountSignInState::Missing {
@@ -223,6 +240,7 @@ impl SignIns {
             input: None,
             device,
             settled: None,
+            started: Instant::now(),
         };
         orbist_trace::event!("account.sign_in_started", "session": id, "provider": vendor.provider,
             "installed": installed, "device": device);
@@ -385,7 +403,9 @@ fn vendor_command(
         .map(|&argument| argument.to_owned())
         .collect();
     let mut command = launch.command(programs)?;
-    command.env("BROWSER", NO_BROWSER);
+    command
+        .env("BROWSER", NO_BROWSER)
+        .env("COLUMNS", WRAP.to_string());
     Ok(command)
 }
 
@@ -418,8 +438,16 @@ fn launch(
     let reader_progress = Arc::clone(&progress);
     let reader_wake = Arc::clone(&wake);
     thread::spawn(move || {
-        relay(output, &reader_progress, &*reader_wake);
+        relay(output, &reader_progress, &reader_wake);
         finished.send(()).ok();
+    });
+    let timer_wake = Arc::clone(&wake);
+    let timer_cancel = Arc::clone(&session.cancel);
+    thread::spawn(move || {
+        thread::sleep(SILENCE);
+        if !timer_cancel.load(Ordering::SeqCst) {
+            timer_wake();
+        }
     });
     let cancel = Arc::clone(&session.cancel);
     let account = session.account.clone();
@@ -511,71 +539,241 @@ fn summary(tail: &str, fallback: &str) -> String {
     fallback.to_owned()
 }
 
-fn relay(mut output: impl Read, progress: &Mutex<Progress>, wake: &(dyn Fn() + Send + Sync)) {
+fn refresh_link(held: &mut Progress, text: &str, settled: bool) {
+    orbist_trace::skip!("Link policy over scrubbed output; refusals record a fixed reason code");
+    let joined = unwrapped(text, settled);
+    let Some(url) = vendor_url(&joined) else {
+        return;
+    };
+    let complete = joined
+        .split_once(&url)
+        .is_some_and(|(_, rest)| rest.starts_with(char::is_whitespace));
+    if !complete {
+        return;
+    }
+    let extends = |old: &str| url.len() > old.len() && url.starts_with(old);
+    match refusal(&url) {
+        None if held.url.is_none() || held.url.as_deref().is_some_and(extends) => {
+            held.url = Some(url);
+        }
+        None => {}
+        Some(reason) => {
+            if !held.declined {
+                orbist_trace::event!("account.sign_in_link_refused", "reason": reason);
+            }
+            held.declined = true;
+            if held.url.as_deref().is_some_and(|old| url.starts_with(old)) {
+                held.url = None;
+            }
+        }
+    }
+}
+
+fn relay(mut output: impl Read, progress: &Arc<Mutex<Progress>>, wake: &Wake) {
     orbist_trace::skip!("Streams vendor CLI output, which may carry one-time codes");
     let mut buffer = [0_u8; 4096];
     loop {
-        let read = match output.read(&mut buffer) {
-            Ok(0) | Err(_) => return,
-            Ok(read) => read,
-        };
+        let read = output.read(&mut buffer).unwrap_or(0);
         let Ok(mut held) = progress.lock() else {
             return;
         };
+        let ended = read == 0;
         held.raw.extend_from_slice(&buffer[..read]);
         if held.raw.len() > KEPT_OUTPUT {
             let excess = held.raw.len() - KEPT_OUTPUT;
             held.raw.drain(..excess);
         }
         let text = plain(&held.raw);
-        let before = (held.url.clone(), held.device_code.clone(), held.needs_code);
-        held.url = held.url.take().or_else(|| {
-            let url = vendor_url(&text)?;
-            let complete = text.split_once(&url)?.1.starts_with(char::is_whitespace);
-            let (path, query) = url.split_once('?').unwrap_or((&url, ""));
-            let safe = !url.contains(['#', '@', '\\'])
-                && (path.ends_with("/device")
-                    || path.ends_with("/authorize")
-                    || path.starts_with("https://accounts.google.com/")
-                    || path.starts_with("https://antigravity.google/"))
-                && query.split('&').all(|pair| {
-                    matches!(
-                        pair.split('=').next().unwrap_or_default(),
-                        "" | "client_id"
-                            | "response_type"
-                            | "redirect_uri"
-                            | "scope"
-                            | "state"
-                            | "code_challenge"
-                            | "code_challenge_method"
-                            | "organization_uuid"
-                            | "login_hint"
-                            | "prompt"
-                            | "access_type"
-                            | "include_granted_scopes"
-                            | "nonce"
-                            | "audience"
-                            | "authuser"
-                            | "select_account"
-                            | "originator"
-                            | "codex_cli_simplified_flow"
-                            | "id_token_add_organizations"
-                    )
-                });
-            (complete && safe).then_some(url)
-        });
+        let before = (
+            held.url.clone(),
+            held.device_code.clone(),
+            held.needs_code,
+            held.declined,
+        );
+        refresh_link(&mut held, &text, ended);
         held.device_code = text
             .lines()
             .filter(|line| !line.contains("://") && !line.contains('='))
             .find_map(device_code);
         held.needs_code = asks_for_code(&text);
+        if held.needs_code && !before.2 && held.url.is_none() {
+            orbist_trace::event!("account.sign_in_link_missing", "reason": "code_prompt_without_link");
+        }
         held.tail = text;
-        let changed = before != (held.url.clone(), held.device_code.clone(), held.needs_code);
+        let changed = before
+            != (
+                held.url.clone(),
+                held.device_code.clone(),
+                held.needs_code,
+                held.declined,
+            );
         drop(held);
         if changed {
             wake();
         }
+        if ended {
+            return;
+        }
     }
+}
+
+const SECRET_MARKS: [&str; 10] = [
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "verifier",
+    "session",
+    "apikey",
+    "bearer",
+    "authorizationcode",
+    "credential",
+];
+
+const REQUEST_KEYS: [&str; 25] = [
+    "organizationuuid",
+    "includegrantedscopes",
+    "authuser",
+    "selectaccount",
+    "originator",
+    "codexclisimplifiedflow",
+    "idtokenaddorganizations",
+    "responsetype",
+    "clientid",
+    "redirecturi",
+    "scope",
+    "state",
+    "codechallenge",
+    "codechallengemethod",
+    "nonce",
+    "prompt",
+    "loginhint",
+    "accesstype",
+    "audience",
+    "resource",
+    "responsemode",
+    "display",
+    "maxage",
+    "uilocales",
+    "claims",
+];
+
+const DECODE_ROUNDS: usize = 6;
+
+fn percent_decoded(text: &str) -> String {
+    orbist_trace::skip!("Pure percent decoding of link text");
+    let mut current = text.to_owned();
+    for _ in 0..DECODE_ROUNDS {
+        let bytes = current.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut at = 0;
+        while at < bytes.len() {
+            let pair = bytes
+                .get(at + 1..at + 3)
+                .and_then(|hex| std::str::from_utf8(hex).ok())
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+            match (bytes[at], pair) {
+                (b'%', Some(byte)) => {
+                    out.push(byte);
+                    at += 3;
+                }
+                (byte, _) => {
+                    out.push(byte);
+                    at += 1;
+                }
+            }
+        }
+        let next = String::from_utf8_lossy(&out).into_owned();
+        if next == current {
+            break;
+        }
+        current = next;
+    }
+    current
+}
+
+fn secret_key(key: &str) -> bool {
+    orbist_trace::skip!("Pure link policy; the caller records a fixed reason code");
+    if key.len() > 40 {
+        return false;
+    }
+    let key = key
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    !REQUEST_KEYS.contains(&key.as_str()) && SECRET_MARKS.iter().any(|mark| key.contains(mark))
+}
+
+fn forbidden_pair(pair: &str) -> bool {
+    orbist_trace::skip!("Pure link policy; the caller records a fixed reason code");
+    let Some((key, value)) = pair.split_once('=') else {
+        return secret_key(pair);
+    };
+    if key.eq_ignore_ascii_case("code") {
+        return !value.eq_ignore_ascii_case("true");
+    }
+    secret_key(key)
+}
+
+fn refusal(url: &str) -> Option<&'static str> {
+    orbist_trace::skip!("Pure link policy; the caller records a fixed reason code");
+    if url
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '#' | '@' | '\\'))
+    {
+        return Some("forbidden_character");
+    }
+    let (path, query) = url.split_once('?').unwrap_or((url, ""));
+    let allowed = path.ends_with("/device")
+        || path.ends_with("/authorize")
+        || path.starts_with("https://accounts.google.com/")
+        || path.starts_with("https://antigravity.google/");
+    if !allowed {
+        return Some("path");
+    }
+    let query = percent_decoded(query);
+    let issued = query
+        .split(['&', '?', ';'])
+        .any(|pair| forbidden_pair(pair.trim()));
+    issued.then_some("issued_secret")
+}
+
+fn unwrapped(text: &str, settled: bool) -> String {
+    orbist_trace::skip!("Pure terminal text cleanup");
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut next = 0;
+    while next < lines.len() {
+        let mut line = lines[next].trim_end().to_owned();
+        next += 1;
+        let mut full = line.chars().count() == WRAP
+            && line
+                .split_whitespace()
+                .next_back()
+                .is_some_and(|last| last.contains("https://"));
+        while full && let Some(more) = lines.get(next).map(|more| more.trim_end()) {
+            let linked = !more.is_empty()
+                && more
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-._~%&=+/:?!$*,;".contains(c));
+            if !linked {
+                full = false;
+                break;
+            }
+            line.push_str(more);
+            next += 1;
+            full = more.chars().count() == WRAP;
+        }
+        if full && !settled && text.ends_with('\n') {
+            line.push('"');
+        }
+        out.push_str(&line);
+        if next < lines.len() || text.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
 }
 
 pub(crate) fn plain(raw: &[u8]) -> String {

@@ -1163,6 +1163,8 @@ _version: 1
 "Tests": "الاختبارات"
 "That card has changed: {error}": "تغيّرت البطاقة: {error}"
 "The Orbist service did not finish stopping. Quit Orbist and open it again.": "لم تنتهِ خدمة Orbist من الإيقاف. أغلق Orbist ثم افتحه مرة أخرى."
+"The CLI did not print a usable sign-in link. Run the recovery command in a terminal, or enter the code if it asks for one.": "لم يطبع CLI رابط تسجيل دخول صالحًا. شغّل أمر الاستعادة في الطرفية، أو أدخل الرمز إذا طلبه."
+"The CLI printed a sign-in link that Orbist refused to open. Run the recovery command in a terminal.": "طبع CLI رابط تسجيل دخول رفض Orbist فتحه. شغّل أمر الاستعادة في الطرفية."
 "The Orbist service is not connected": "خدمة Orbist غير متصلة"
 "The Orbist service sent an unexpected reply": "أرسلت خدمة Orbist ردًا غير متوقع"
 "The Orbist service stopped. Reconnecting…": "توقفت خدمة Orbist. جارٍ إعادة الاتصال…"

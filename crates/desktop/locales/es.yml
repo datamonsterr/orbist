@@ -455,6 +455,8 @@ _version: 1
 "Template": "Plantilla"
 "Terse instruction preset": "Instrucciones concisas"
 "The Orbist service did not finish stopping. Quit Orbist and open it again.": "El servicio de Orbist no terminó de detenerse. Cierra Orbist y ábrelo de nuevo."
+"The CLI did not print a usable sign-in link. Run the recovery command in a terminal, or enter the code if it asks for one.": "La CLI no mostró un enlace de inicio de sesión utilizable. Ejecuta el comando de recuperación en una terminal, o introduce el código si lo pide."
+"The CLI printed a sign-in link that Orbist refused to open. Run the recovery command in a terminal.": "La CLI mostró un enlace de inicio de sesión que Orbist se negó a abrir. Ejecuta el comando de recuperación en una terminal."
 "Theme": "Tema"
 "This choice is no longer available": "Esta opción ya no está disponible"
 "This computer": "Este equipo"

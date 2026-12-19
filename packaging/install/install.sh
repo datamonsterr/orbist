@@ -15,6 +15,7 @@ base=
 headless=false
 dry=false
 yes=false
+modify_path=ask
 while [ "$#" -gt 0 ]; do
     case $1 in
         --channel|--version|--prefix|--base-url|--trusted-home|--profile|--enroll-home|--pin)
@@ -33,16 +34,23 @@ while [ "$#" -gt 0 ]; do
         --no-install-tools) install_tools=false ;;
         --dry-run) dry=true ;;
         --headless) headless=true ;;
+        --modify-path) modify_path=yes ;;
+        --no-modify-path) modify_path=no ;;
         --yes) yes=true ;;
         --help)
             cat <<'EOF'
 Usage: install.sh [--channel stable|nightly] [--version vX.Y.Z] [--headless]
                   [--prefix DIR] [--base-url URL] [--dry-run] [--yes] [--help]
+                  [--modify-path | --no-modify-path]
                   [--trusted-home REPO] [--profile PROFILE] [--no-install-tools]
                   [--enroll-home ADDRESS --pin FINGERPRINT]
 --trusted-home reconciles the selected profile and authorizes coding tool installs
 unless --no-install-tools is set or dependencies are declined interactively.
 Installs to DIR/bin/orbist (default ~/.local/bin/orbist).
+Linux checks desktop libraries before replacement and adds a user menu entry
+(except on WSL without a display). Use --headless for servers.
+Offers PATH setup for bash, zsh or fish. --modify-path accepts, --no-modify-path
+declines. Otherwise --yes or no terminal only prints the command. --dry-run previews changes.
 Asks for a channel in a terminal unless --channel, --version or --yes is given.
 The default is stable. Nightly also accepts stable releases. Pin a tag with --version.
 Use a mirror base URL or set ORBIST_MANIFEST_URL to a trusted manifest.
@@ -110,9 +118,65 @@ case $(uname -m) in
     *) fail "Requires x86_64 or arm64" ;;
 esac
 case $prefix in /*) ;; *) prefix=$PWD/$prefix ;; esac
+prefix=${prefix%/}
 manifest=${ORBIST_MANIFEST_URL:-$release/update-manifest.json}
 target=$prefix/bin/orbist
 printf 'Orbist %s %s/%s headless=%s\nManifest: %s\nInstall to: %s\n' "$channel" "$os" "$arch" "$headless" "$manifest" "$target"
+case $target in *'
+'*) fail "Newline in installation path" ;; esac
+desktop=false
+menu=false
+if [ "$os" = linux ] && ! "$headless"; then
+    desktop=true
+    menu=true
+    if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] &&
+        { [ -n "${WSL_DISTRO_NAME:-}${WSL_INTEROP:-}" ] || grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; }; then
+        menu=false
+    fi
+    share=${XDG_DATA_HOME:-$HOME/.local/share}
+    entry=$share/applications/orbist.desktop
+    icon=$share/icons/hicolor/scalable/apps/orbist.svg
+fi
+
+setup_path() {
+    case :$PATH: in *:"$prefix/bin":*|*:"$prefix/bin/":*) return ;; esac
+    shell=${SHELL:-/bin/bash}
+    quoted=$(printf '%s\n' "$prefix/bin" | sed "s/'/'\\\\''/g")
+    line="export PATH='$quoted':\"\$PATH\""
+    case ${shell##*/} in
+        bash) profile_file=$HOME/.bashrc ;;
+        zsh) profile_file=${ZDOTDIR:-$HOME}/.zshrc ;;
+        fish)
+            profile_file=${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/orbist.fish
+            quoted=$(printf '%s\n' "$prefix/bin" | sed "s/\\\\/\\\\\\\\/g; s/'/\\\\'/g")
+            line="fish_add_path --path '$quoted'" ;;
+        *) profile_file= ;;
+    esac
+    marker='# >>> orbist PATH >>>'
+    if [ -n "$profile_file" ] && [ ! -L "$profile_file" ] &&
+        { [ ! -e "$profile_file" ] || [ -f "$profile_file" ]; }; then
+        if [ -f "$profile_file" ] &&
+            PATH_MARKER=$marker PATH_LINE=$line awk 'prev == ENVIRON["PATH_MARKER"] && $0 == ENVIRON["PATH_LINE"] { found = 1 } { prev = $0 } END { exit !found }' "$profile_file"; then
+            echo "Orbist PATH block already in $profile_file"
+        elif "$dry"; then
+            if [ "$modify_path" = yes ]; then
+                echo "Would append a marked PATH block to $profile_file after install confirmation."
+            elif "$yes" || [ "$modify_path" = no ]; then
+                echo "Would leave $profile_file unchanged."
+            else
+                echo "Would offer to append a marked PATH block to $profile_file in a terminal."
+            fi
+        elif [ "$modify_path" = yes ] ||
+            { [ "$modify_path" = ask ] && ! "$yes" && ask_confirm "Add $prefix/bin to PATH in $profile_file? [y/N] "; }; then
+            mkdir -p "${profile_file%/*}"
+            end='# <<< orbist PATH <<<'
+            [ -e "$profile_file" ] || end="$end (created)"
+            printf '\n%s\n%s\n%s\n' "$marker" "$line" "$end" >> "$profile_file"
+            echo "Updated $profile_file for new shells."
+        fi
+    fi
+    printf 'To set PATH in this shell, run:\n%s\n' "$line"
+}
 headless_help() {
     "$headless" || return 0
     quoted=$(printf '%s' "$target" | sed "s/'/'\\\\''/g")
@@ -127,6 +191,11 @@ headless_help() {
 }
 if "$dry"; then
     echo 'Dry run. Would download, verify SHA256 and install.'
+    if "$desktop"; then
+        echo "Would check shared libraries with staged orbist --version before replacing $target."
+        if "$menu"; then echo "Would install $entry and $icon and refresh the application menu if available."; fi
+    fi
+    setup_path
     headless_help
     exit 0
 fi
@@ -138,6 +207,8 @@ if ! "$yes"; then
     rc=0
     ask_confirm 'Install or replace Orbist? [y/N] ' || rc=$?
     if [ "$rc" -eq 2 ]; then
+        modify_path=no
+        setup_path
         fail "Run with --yes to install non-interactively."
     elif [ "$rc" -ne 0 ]; then
         fail "Cancelled"
@@ -149,7 +220,7 @@ if ! "$yes"; then
     fi
 fi
 
-need_python() {
+package_hint() {
     hint="Use your package manager."
     if [ "$os" = macos ]; then
         hint="On macOS, run: brew install python"
@@ -159,13 +230,16 @@ need_python() {
         if [ -r "$release_file" ]; then
             ids=$(sed -n 's/^ID=//p; s/^ID_LIKE=//p' < "$release_file" | tr "\"'\n\t" ' ')
             case " $ids " in
-                *" debian "*|*" ubuntu "*) hint="On Debian or Ubuntu, run: sudo apt-get install -y python3" ;;
-                *" fedora "*|*" rhel "*|*" centos "*) hint="On Fedora or RHEL, run: sudo dnf install -y python3" ;;
-                *" alpine "*) hint="On Alpine, run: sudo apk add python3" ;;
-                *" arch "*) hint="On Arch, run: sudo pacman -S --needed python" ;;
+                *" debian "*|*" ubuntu "*) hint="On Debian or Ubuntu, run: sudo apt-get install -y $1" ;;
+                *" fedora "*|*" rhel "*|*" centos "*) hint="On Fedora or RHEL, run: sudo dnf install -y $2" ;;
+                *" alpine "*) hint="On Alpine, run: sudo apk add $3" ;;
+                *" arch "*) hint="On Arch, run: sudo pacman -S --needed $4" ;;
             esac
         fi
     fi
+}
+need_python() {
+    package_hint python3 python3 python3 python
     fail "Install Python 3 to read the manifest and archive. $hint
 Then rerun the installer."
 }
@@ -341,11 +415,67 @@ mkdir -p "$prefix/bin"
 stage=$(mktemp "$prefix/bin/.orbist.XXXXXX")
 cat "$binary" > "$stage"
 chmod 755 "$stage"
+if "$desktop"; then
+    if ! diagnostic=$(LC_ALL=C "$stage" --version 2>&1); then
+        printf 'Orbist desktop failed to start. Existing installation unchanged.\n%s\n' "$diagnostic" >&2
+        case $diagnostic in
+            *GLIBC_*"not found"*)
+                fail "Desktop needs a newer glibc than this system provides, so Orbist cannot run here. Upgrade to a newer Linux release." ;;
+            *"shared libr"*|*"shared object"*|*.so.*|*"not found"*)
+                packages='libxcb libxkbcommon libxkbcommon-x11'
+                package_hint 'libxcb1 libxkbcommon0 libxkbcommon-x11-0' "$packages" "$packages" "$packages"
+                fail "Desktop requires libxcb.so.1, libxkbcommon.so.0 and libxkbcommon-x11.so.0. $hint
+On a machine without a screen, rerun the installer with --headless." ;;
+        esac
+        exit 1
+    fi
+fi
 mv -f "$stage" "$target"
 bytes=$(wc -c < "$target")
 tenths=$(( (bytes * 10 + 524288) / 1048576 ))
 printf 'Installed %s (%s.%s MB)\n' "$target" "$(( tenths / 10 ))" "$(( tenths % 10 ))"
-printf 'Add %s to PATH to run orbist from your shell.\n' "$prefix/bin"
+if "$menu"; then
+    # Desktop Entry string escaping precedes Exec argument unquoting.
+    exec_path=$(printf '%s\n' "$target" | sed 's/\\/\\\\\\\\/g; s/["$`]/\\\\&/g; s/%/%%/g')
+    mkdir -p "${entry%/*}" "${icon%/*}"
+    if [ ! -e "$icon" ] && [ ! -L "$icon" ]; then
+        (set -C; cat > "$icon" <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 120 120">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="70%"><stop offset="0" stop-color="#161c30"/><stop offset="1" stop-color="#05070d"/></radialGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#7fdcff" stop-opacity=".55"/><stop offset="1" stop-color="#7fdcff" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect x="2" y="2" width="116" height="116" rx="27" fill="url(#bg)" stroke="#96b4ff" stroke-opacity=".22" stroke-width=".8"/>
+  <g transform="translate(12 12) scale(.8)">
+    <circle cx="60" cy="60" r="26" fill="url(#glow)"/>
+    <g transform="rotate(-20 60 60)"><path d="M10 60 A50 20 0 0 1 110 60" fill="none" stroke="#7fdcff" stroke-opacity=".32" stroke-width="2.2"/></g>
+    <circle cx="60" cy="60" r="15" fill="none" stroke="#7fdcff" stroke-opacity=".55" stroke-width="1.6"/>
+    <circle cx="60" cy="60" r="8.5" fill="#7fdcff"/>
+    <circle cx="60" cy="60" r="3.2" fill="#e9eef8"/>
+    <g transform="rotate(-20 60 60)">
+      <path d="M10 60 A50 20 0 0 0 110 60" fill="none" stroke="#7fdcff" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="103.3" cy="70" r="7" fill="#05070d" stroke="#7fdcff" stroke-width="2.4"/>
+      <circle cx="103.3" cy="70" r="2.4" fill="#7fdcff"/>
+    </g>
+  </g>
+</svg>
+SVG
+        ) || echo "Could not write $icon" >&2
+    fi
+    printf '%s\n' '[Desktop Entry]' Type=Application Name=Orbist "Exec=\"$exec_path\"" Icon=orbist \
+        Terminal=false 'Categories=Development;' StartupWMClass=orbist > "$work/entry"
+    if [ -f "$entry" ] && [ ! -L "$entry" ] &&
+        [ "$(grep -v '^Exec=' "$entry")" = "$(grep -v '^Exec=' "$work/entry")" ]; then
+        rm -f "$entry"
+    fi
+    if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then
+        (set -C; cat "$work/entry" > "$entry") || echo "Could not write $entry" >&2
+    fi
+    if command -v update-desktop-database >/dev/null; then
+        update-desktop-database "${entry%/*}" || echo "Could not refresh application menu" >&2
+    fi
+fi
+setup_path
 if [ -n "$enroll_home" ]; then
     enroll_out=$work/enroll.out
     if ! "$target" --headless enroll --home "$enroll_home" "--pin=$pin" > "$enroll_out"; then

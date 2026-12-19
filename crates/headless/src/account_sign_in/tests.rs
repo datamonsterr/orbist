@@ -121,7 +121,7 @@ fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
     assert_eq!(waiting.account, "claude-1");
     assert_eq!(
         waiting.url.as_deref(),
-        Some("https://claude.ai/oauth/authorize?state=1"),
+        Some(OPAQUE),
         "only a vendor link is offered"
     );
     assert_eq!(
@@ -450,8 +450,9 @@ fn account_settings_bind_roles_restrict_pins_and_meter_two_workspaces() {
 
 #[test]
 fn login_output_never_forwards_failure_text_or_bearer_links() {
-    let progress = std::sync::Mutex::new(super::Progress::default());
-    super::relay(&b"https://auth.openai.com/codex/device?access_token=planted-token\nOAuth error: planted-token\n"[..],&progress,&||{});
+    let progress = std::sync::Arc::new(std::sync::Mutex::new(super::Progress::default()));
+    let wake: super::Wake = std::sync::Arc::new(|| {});
+    super::relay(&b"https://auth.openai.com/codex/device?access_token=planted-token\nOAuth error: planted-token\n"[..],&progress,&wake);
     let progress = progress.lock().unwrap();
     assert!(progress.url.is_none());
     assert_eq!(super::summary(&progress.tail, "Failed"), "Failed");
@@ -534,4 +535,416 @@ fn login_cli_disables_browser_opening_when_launched_by_orbist() {
         env.lines()
             .any(|line| line == format!("BROWSER={}", super::NO_BROWSER))
     );
+}
+
+const OPAQUE: &str = "https://claude.ai/oauth/authorize?eyJyZXNwb25zZV90eXBlIjoiY29kZSIsImNsaWVudF9pZCI6IjllMWYtMDAwMCIsInNjb3BlIjoib3JnOmNyZWF0ZV9hcGlfa2V5IHVzZXI6cHJvZmlsZSIsInN0YXRlIjoiYWJjZGVmIn0";
+
+struct Chunks(std::collections::VecDeque<Vec<u8>>);
+
+impl std::io::Read for Chunks {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let Some(chunk) = self.0.pop_front() else {
+            return Ok(0);
+        };
+        buffer[..chunk.len()].copy_from_slice(&chunk);
+        Ok(chunk.len())
+    }
+}
+
+fn relayed(chunks: &[&[u8]]) -> (Option<String>, bool, bool) {
+    let progress = std::sync::Arc::new(std::sync::Mutex::new(super::Progress::default()));
+    let wake: super::Wake = std::sync::Arc::new(|| {});
+    let reads = Chunks(chunks.iter().map(|chunk| chunk.to_vec()).collect());
+    super::relay(reads, &progress, &wake);
+    let held = progress.lock().unwrap();
+    (held.url.clone(), held.declined, held.needs_code)
+}
+
+fn offered(output: &str) -> Option<String> {
+    relayed(&[output.as_bytes()]).0
+}
+
+#[test]
+fn claude_links_without_known_query_names_are_offered() {
+    let wrapped = format!("Open this link:\n{OPAQUE}\nPaste code here if prompted > ");
+    assert_eq!(offered(&wrapped).as_deref(), Some(OPAQUE));
+    for link in [
+        "https://claude.ai/oauth/authorize?code=true&client_id=9d1c&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Aprofile&code_challenge=abc&code_challenge_method=S256&state=xyz",
+        "https://claude.ai/oauth/authorize",
+        "https://auth.openai.com/codex/device",
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id=1&redirect_uri=x&response_type=code",
+        "https://claude.ai/oauth/authorize?code=true",
+        "https://claude.ai/oauth/authorize?new_param=1&another=two",
+        "https://claude.ai/oauth/authorize?code=true&state=abc%5Fdef&scope=user%3Aprofile%20user%3Ainference;nonce=1",
+    ] {
+        assert_eq!(
+            offered(&format!("{link}\n")).as_deref(),
+            Some(link),
+            "{link}"
+        );
+    }
+}
+
+#[test]
+fn antigravity_and_codex_links_are_offered() {
+    assert_eq!(
+        offered("Visit https://antigravity.google/auth?abc123 to sign in\n").as_deref(),
+        Some("https://antigravity.google/auth?abc123")
+    );
+    assert_eq!(
+        offered("Open https://auth.openai.com/codex/device\nEnter WXYZ-7K2Q\n").as_deref(),
+        Some("https://auth.openai.com/codex/device")
+    );
+}
+
+#[test]
+fn a_link_still_being_printed_is_not_offered_until_it_ends() {
+    let (url, declined, _) = relayed(&[b"Open https://claude.ai/oauth/auth", b"orize?abc"]);
+    assert_eq!(url, None);
+    assert!(!declined);
+    let (url, ..) = relayed(&[b"Open https://claude.ai/oauth/auth", b"orize?abc", b"def\n"]);
+    assert_eq!(
+        url.as_deref(),
+        Some("https://claude.ai/oauth/authorize?abcdef")
+    );
+}
+
+#[test]
+fn osc_and_ansi_styled_links_are_offered() {
+    let styled = format!("\x1b[1;34m\x1b]8;;{OPAQUE}\x07{OPAQUE}\x1b]8;;\x07\x1b[0m\r\n");
+    assert_eq!(offered(&styled).as_deref(), Some(OPAQUE));
+    let split = styled.len() / 2;
+    let (url, ..) = relayed(&[&styled.as_bytes()[..split], &styled.as_bytes()[split..]]);
+    assert_eq!(url.as_deref(), Some(OPAQUE));
+}
+
+#[test]
+fn foreign_secret_and_malformed_links_are_refused() {
+    for output in [
+        "https://claude.ai.evil.com/oauth/authorize?abc\n",
+        "https://evilclaude.ai/oauth/authorize?abc\n",
+        "https://user:pass@claude.ai/oauth/authorize?abc\n",
+        "https://claude.ai@evil.com/oauth/authorize?abc\n",
+        "http://claude.ai/oauth/authorize?abc\n",
+        "http://localhost:1455/callback?code=abc\n",
+    ] {
+        let (url, declined, _) = relayed(&[output.as_bytes()]);
+        assert_eq!((url, declined), (None, false), "{output}");
+    }
+    for output in [
+        "https://claude.ai/oauth/authorize?access_token=abc\n",
+        "https://claude.ai/oauth/authorize?state=1&refresh_token=abc\n",
+        "https://claude.ai/oauth/authorize?id_token=abc\n",
+        "https://claude.ai/oauth/authorize?client_secret=abc\n",
+        "https://claude.ai/oauth/authorize?token=abc\n",
+        "https://claude.ai/oauth/authorize?code=issued-abc&state=1\n",
+        "https://claude.ai/oauth/authorize?redirect_uri=http://localhost:1/cb%3Fcode%3Dissued\n",
+        "https://claude.ai/oauth/authorize?access%5Ftoken=abc\n",
+        "https://claude.ai/oauth/authorize?access%255Ftoken=abc\n",
+        "https://claude.ai/oauth/authorize?state=1;token=abc\n",
+        "https://claude.ai/oauth/authorize?state=1;access_token=abc&x=1\n",
+        "https://claude.ai/oauth/authorize?id_token_hint=abc\n",
+        "https://claude.ai/oauth/authorize?session_key=abc\n",
+        "https://claude.ai/oauth/authorize?code_verifier=abc\n",
+        "https://claude.ai/oauth/authorize?ACCESS-Token=abc\n",
+        "https://claude.ai/oauth/authorize?%74oken=abc\n",
+        "https://claude.ai/oauth/authorize?x=1%26refresh%5Ftoken%3Dabc\n",
+        "https://claude.ai/oauth/authorize?x=1%2526password%253Dabc\n",
+        "https://claude.ai/oauth/authorize?sessionid=abc\n",
+        "https://claude.ai/oauth/authorize?abc#access_token=abc\n",
+        "https://claude.ai/oauth/callback?abc\n",
+        "https://claude.ai/oauth/authorize?a\\b\n",
+    ] {
+        let (url, declined, _) = relayed(&[output.as_bytes()]);
+        assert_eq!((url, declined), (None, true), "{output}");
+    }
+}
+
+#[test]
+fn a_code_prompt_without_a_link_is_flagged() {
+    let (url, declined, needs_code) = relayed(&[b"Paste code here if prompted > "]);
+    assert_eq!((url, declined, needs_code), (None, false, true));
+}
+
+#[test]
+fn a_claude_prompt_without_a_link_explains_itself_and_offers_recovery() {
+    let mut bench = Bench::new(Some("claude"));
+    fs::write(bench.folder.path().join("bin/claude.nolink"), "").unwrap();
+    bench.start("claude", false);
+    let waiting = bench.until(|view| view.needs_code);
+    assert_eq!(waiting.state, AccountSignInState::Waiting);
+    assert_eq!(waiting.url, None);
+    assert_eq!(waiting.reason, "link_missing");
+    assert!(
+        waiting.recovery.contains("claude auth login --claudeai"),
+        "{waiting:?}"
+    );
+}
+
+#[test]
+fn an_old_client_view_without_a_reason_still_reads() {
+    let view: AccountSignInView = serde_json::from_value(serde_json::json!({
+        "session": "s", "provider": "claude", "account": "a", "state": "waiting"
+    }))
+    .unwrap();
+    assert_eq!(view.reason, "");
+    let text = serde_json::to_string(&view).unwrap();
+    assert!(!text.contains("reason"));
+}
+
+const OLD_KEYS: [&str; 20] = [
+    "client_id",
+    "response_type",
+    "redirect_uri",
+    "scope",
+    "state",
+    "code_challenge",
+    "code_challenge_method",
+    "organization_uuid",
+    "login_hint",
+    "prompt",
+    "access_type",
+    "include_granted_scopes",
+    "nonce",
+    "audience",
+    "authuser",
+    "select_account",
+    "originator",
+    "codex_cli_simplified_flow",
+    "id_token_add_organizations",
+    "code",
+];
+
+#[test]
+fn every_key_the_old_allowlist_permitted_is_still_offered() {
+    let codex = "https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_EMoamEEZ73f0CkXaXp7hrann&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid%20profile%20email%20offline_access&code_challenge=abc123&code_challenge_method=S256&id_token_add_organizations=true&codex_cli_simplified_flow=true&state=xyz&originator=codex_cli_rs";
+    assert_eq!(offered(&format!("{codex}\n")).as_deref(), Some(codex));
+    for key in OLD_KEYS {
+        let value = if key == "code" { "true" } else { "v1" };
+        let link = format!("https://claude.ai/oauth/authorize?{key}={value}&state=1");
+        assert_eq!(
+            offered(&format!("{link}\n")).as_deref(),
+            Some(link.as_str()),
+            "{key}"
+        );
+    }
+    let all = OLD_KEYS
+        .iter()
+        .map(|key| format!("{key}={}", if *key == "code" { "true" } else { "v1" }))
+        .collect::<Vec<_>>()
+        .join("&");
+    let link = format!("https://claude.ai/oauth/authorize?{all}");
+    assert_eq!(
+        offered(&format!("{link}\n")).as_deref(),
+        Some(link.as_str())
+    );
+}
+
+const WRAP: usize = super::WRAP;
+
+fn link_of(length: usize, last: &str) -> String {
+    let prefix = "https://claude.ai/oauth/authorize?";
+    let fill = "q1w2e3r4t5y6u7i8o9p0".repeat(length / 20 + 1);
+    format!(
+        "{prefix}{}{last}",
+        &fill[..length - prefix.len() - last.len()]
+    )
+}
+
+fn rows_of(link: &str) -> String {
+    let rows = link
+        .as_bytes()
+        .chunks(WRAP)
+        .map(|chunk| std::str::from_utf8(chunk).unwrap())
+        .collect::<Vec<_>>();
+    format!("{}\r\n", rows.join("\r\n"))
+}
+
+#[test]
+fn a_wrapped_link_is_joined_whatever_its_last_row_holds() {
+    for last in [
+        "a",
+        "ab",
+        "abc",
+        "abcdefghij",
+        "7",
+        "=",
+        "-",
+        "_",
+        "a=",
+        "Done",
+    ] {
+        for length in [WRAP + last.len(), WRAP * 2 + 5 + last.len()] {
+            let link = link_of(length, last);
+            let text = rows_of(&link);
+            for after in ["", "Waiting\r\n", "Paste code here if prompted > "] {
+                let output = format!("{text}{after}");
+                assert_eq!(
+                    offered(&output).as_deref(),
+                    Some(link.as_str()),
+                    "{last:?} {length} {after:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_last_row_that_exactly_fills_the_width_is_offered_at_the_end() {
+    let link = link_of(WRAP * 2, "7");
+    let text = rows_of(&link);
+    for after in ["", "Paste code here if prompted > ", "\r\n"] {
+        assert_eq!(
+            offered(&format!("{text}{after}")).as_deref(),
+            Some(link.as_str()),
+            "{after:?}"
+        );
+    }
+}
+
+#[test]
+fn a_short_line_after_a_complete_link_is_not_joined() {
+    let link = link_of(120, "7");
+    for after in ["100%", "12", "Waiting", "abc=", "7"] {
+        assert_eq!(
+            offered(&format!("{link}\r\n{after}\r\n")).as_deref(),
+            Some(link.as_str()),
+            "{after}"
+        );
+    }
+    let long = link_of(WRAP - 1, "7");
+    assert_eq!(
+        offered(&format!("{long}\r\n100%\r\n")).as_deref(),
+        Some(long.as_str())
+    );
+}
+
+#[test]
+fn a_full_width_row_waits_for_the_next_row_or_the_end() {
+    let link = link_of(WRAP * 2 + 9, "7");
+    let first = format!("{}\r\n", &link[..WRAP]);
+    let mut held = super::Progress::default();
+    super::refresh_link(&mut held, &first, false);
+    assert_eq!(held.url, None);
+    assert!(!held.declined);
+    super::refresh_link(
+        &mut held,
+        &format!("{first}{}\r\n", &link[WRAP..WRAP * 2]),
+        false,
+    );
+    assert_eq!(held.url, None);
+}
+
+#[test]
+fn a_paused_wrapped_link_is_not_offered_until_its_rows_arrive() {
+    let link = link_of(WRAP * 2 + 9, "7");
+    let text = rows_of(&link);
+    let (progress, wake) = (
+        std::sync::Arc::new(std::sync::Mutex::new(super::Progress::default())),
+        std::sync::Arc::new(|| {}) as super::Wake,
+    );
+    let (send, receive) = std::sync::mpsc::channel();
+    let reader = {
+        let (progress, wake) = (progress.clone(), wake.clone());
+        std::thread::spawn(move || super::relay(Held(receive), &progress, &wake))
+    };
+    send.send(text.as_bytes()[..WRAP + 2].to_vec()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    assert_eq!(progress.lock().unwrap().url, None);
+    send.send(text.as_bytes()[WRAP + 2..].to_vec()).unwrap();
+    drop(send);
+    reader.join().unwrap();
+    assert_eq!(progress.lock().unwrap().url.as_deref(), Some(link.as_str()));
+}
+
+#[test]
+fn a_link_arriving_in_pieces_is_never_offered_truncated() {
+    for last in ["7", "abc", "a="] {
+        for length in [WRAP + 3, WRAP * 2, WRAP * 2 + 5] {
+            let link = link_of(length, last);
+            let text = rows_of(&link);
+            let step = if length > WRAP * 2 { 97 } else { 1 };
+            let mut splits = (0..=text.len()).step_by(step).collect::<Vec<_>>();
+            splits.extend([WRAP, WRAP + 1, WRAP + 2, WRAP * 2 + 2, text.len()]);
+            for split in splits.into_iter().filter(|split| *split <= text.len()) {
+                let progress =
+                    std::sync::Arc::new(std::sync::Mutex::new(super::Progress::default()));
+                let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                let wake: super::Wake = {
+                    let (progress, seen) = (progress.clone(), seen.clone());
+                    std::sync::Arc::new(move || {
+                        if let Some(url) = progress.try_lock().ok().and_then(|p| p.url.clone()) {
+                            seen.lock().unwrap().push(url);
+                        }
+                    })
+                };
+                let reads = Chunks(
+                    [&text.as_bytes()[..split], &text.as_bytes()[split..]]
+                        .iter()
+                        .filter(|chunk| !chunk.is_empty())
+                        .map(|chunk| chunk.to_vec())
+                        .collect(),
+                );
+                super::relay(reads, &progress, &wake);
+                let url = progress.lock().unwrap().url.clone();
+                let mut all = seen.lock().unwrap().clone();
+                all.extend(url.clone());
+                assert!(
+                    all.iter().all(|offered| *offered == link),
+                    "{last} {length} {split} {all:?}"
+                );
+                assert_eq!(
+                    url.as_deref(),
+                    Some(link.as_str()),
+                    "{last} {length} {split}"
+                );
+            }
+        }
+    }
+}
+
+struct Held(std::sync::mpsc::Receiver<Vec<u8>>);
+impl std::io::Read for Held {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let Ok(chunk) = self.0.recv() else {
+            return Ok(0);
+        };
+        buffer[..chunk.len()].copy_from_slice(&chunk);
+        Ok(chunk.len())
+    }
+}
+
+#[test]
+fn a_lone_link_with_no_trailing_output_is_offered_at_once() {
+    let link = link_of(71, "7");
+    let (progress, wake) = (
+        std::sync::Arc::new(std::sync::Mutex::new(super::Progress::default())),
+        std::sync::Arc::new(|| {}) as super::Wake,
+    );
+    let (send, receive) = std::sync::mpsc::channel();
+    let reader = {
+        let (progress, wake) = (progress.clone(), wake.clone());
+        std::thread::spawn(move || super::relay(Held(receive), &progress, &wake))
+    };
+    send.send(format!("{link}\n").into_bytes()).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while progress.lock().unwrap().url.is_none() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(progress.lock().unwrap().url.as_deref(), Some(link.as_str()));
+    drop(send);
+    reader.join().unwrap();
+}
+
+#[test]
+fn a_longer_link_replaces_an_offered_prefix_of_it() {
+    let link = link_of(160, "7");
+    let mut held = super::Progress::default();
+    let first = format!("{}\n", &link[..80]);
+    super::refresh_link(&mut held, &first, true);
+    assert_eq!(held.url.as_deref(), Some(&link[..80]));
+    super::refresh_link(&mut held, &format!("{link}\n"), true);
+    assert_eq!(held.url.as_deref(), Some(link.as_str()));
+    super::refresh_link(&mut held, &first, true);
+    assert_eq!(held.url.as_deref(), Some(link.as_str()));
 }

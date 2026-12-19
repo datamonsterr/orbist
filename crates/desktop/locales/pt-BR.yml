@@ -1157,6 +1157,8 @@ _version: 1
 "Terse instruction preset": "Predefinição de instruções concisas"
 "Tests": "Testes"
 "That card has changed: {error}": "O cartão mudou: {error}"
+"The CLI did not print a usable sign-in link. Run the recovery command in a terminal, or enter the code if it asks for one.": "A CLI não exibiu um link de login utilizável. Execute o comando de recuperação em um terminal ou digite o código, se ele for solicitado."
+"The CLI printed a sign-in link that Orbist refused to open. Run the recovery command in a terminal.": "A CLI exibiu um link de login que o Orbist se recusou a abrir. Execute o comando de recuperação em um terminal."
 "The Orbist service is not connected": "O serviço do Orbist não está conectado"
 "The Orbist service sent an unexpected reply": "O serviço do Orbist enviou uma resposta inesperada"
 "The Orbist service stopped. Reconnecting…": "O serviço do Orbist parou. Reconectando…"

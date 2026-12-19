@@ -77,6 +77,24 @@ fn submit_and_dismiss_a_sign_in_code(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_waiting_claude_sign_in_without_a_link_says_why_and_shows_the_recovery_command(
+    cx: &mut TestAppContext,
+) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Intelligence);
+    click(cx, "Add account: Claude");
+    click(cx, "Refresh");
+    assert_seen(
+        cx,
+        &[
+            "The CLI did not print a usable sign-in link. Run the recovery command in a terminal, or enter the code if it asks for one.",
+            "Recovery command",
+            "Copy Recovery command",
+        ],
+    );
+    assert!(!common::seen(cx, "Open in browser"));
+}
+
+#[gpui::test]
 fn codex_starts_with_device_code_and_can_cancel(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Intelligence);
     click(cx, "Add account: Codex");
@@ -85,7 +103,15 @@ fn codex_starts_with_device_code_and_can_cancel(cx: &mut TestAppContext) {
         ""
     );
     click(cx, "Refresh");
-    assert_seen(cx, &["Device code", "Copy Device code"]);
+    assert_seen(
+        cx,
+        &[
+            "Device code",
+            "Copy Device code",
+            "Open in browser",
+            "Copy link",
+        ],
+    );
     click(cx, "Cancel");
     assert!(!common::seen(cx, "Device code"));
 }

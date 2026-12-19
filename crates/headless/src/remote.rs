@@ -3662,6 +3662,7 @@ fn only_device_login_is_relayed_to_its_requester() {
         recovery: String::new(),
         install: String::new(),
         existing: false,
+        reason: String::new(),
     });
     let peer = Caller::remote("peer", Role::Worker);
     let session = format!("{}:sign-in-1", peer.name);
@@ -3780,6 +3781,7 @@ fn remote_roles_cannot_run_or_see_forge_sign_in() {
             recovery: String::new(),
             install: String::new(),
             existing: true,
+            reason: String::new(),
         });
     for_peer(&mut view, &Caller::remote("peer", Role::Worker));
     let sent = serde_json::to_string(&view).unwrap();

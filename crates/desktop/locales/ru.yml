@@ -1157,6 +1157,8 @@ _version: 1
 "Terse instruction preset": "Набор кратких инструкций"
 "Tests": "Тесты"
 "That card has changed: {error}": "Карточка изменилась: {error}"
+"The CLI did not print a usable sign-in link. Run the recovery command in a terminal, or enter the code if it asks for one.": "CLI не вывел пригодную ссылку для входа. Выполните команду восстановления в терминале или введите код, если он запрашивается."
+"The CLI printed a sign-in link that Orbist refused to open. Run the recovery command in a terminal.": "CLI вывел ссылку для входа, которую Orbist отказался открывать. Выполните команду восстановления в терминале."
 "The Orbist service is not connected": "Служба Orbist не подключена"
 "The Orbist service sent an unexpected reply": "Неожиданный ответ службы Orbist"
 "The Orbist service stopped. Reconnecting…": "Служба Orbist остановлена. Переподключение…"

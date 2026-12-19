@@ -1157,6 +1157,8 @@ _version: 1
 "Terse instruction preset": "简洁指令预设"
 "Tests": "测试"
 "That card has changed: {error}": "该卡片已更改：{error}"
+"The CLI did not print a usable sign-in link. Run the recovery command in a terminal, or enter the code if it asks for one.": "CLI 没有输出可用的登录链接。请在终端中运行恢复命令，或在提示时输入代码。"
+"The CLI printed a sign-in link that Orbist refused to open. Run the recovery command in a terminal.": "CLI 输出的登录链接被 Orbist 拒绝打开。请在终端中运行恢复命令。"
 "The Orbist service is not connected": "未连接 Orbist 服务"
 "The Orbist service sent an unexpected reply": "Orbist 服务返回了意外响应"
 "The Orbist service stopped. Reconnecting…": "Orbist 服务已停止。正在重新连接…"
